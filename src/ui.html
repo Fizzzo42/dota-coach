@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dota Coach · AI reviews of your Dota 2 matches</title>
+<meta name="description" content="Free AI coaching for your recent public Dota 2 matches, built on OpenDota data.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23b8321e'/%3E%3Cpath d='M16 46 L32 14 L48 46 Z' fill='none' stroke='%23fff' stroke-width='6' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#0b0d12;--panel:#141821;--panel2:#1b2030;--line:#273046;--text:#e7e9ee;--mute:#8d96aa;--red:#d2412b;--red2:#ff6a4d;--win:#5fbf6a;--loss:#e05b4f;--gold:#e3b04b;--blue:#5fa8e8}
+*{box-sizing:border-box}
+html,body{margin:0;background:radial-gradient(1200px 600px at 70% -10%,#2a1410 0%,transparent 60%),radial-gradient(900px 500px at -10% 10%,#101a2c 0%,transparent 60%),var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,sans-serif;min-height:100vh}
+a{color:var(--red2);text-decoration:none}a:hover{text-decoration:underline}
+.wrap{max-width:980px;margin:0 auto;padding:18px 16px 60px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;letter-spacing:.14em;font-size:18px;color:var(--text)}
+.logo svg{width:34px;height:34px}
+.logo small{display:block;letter-spacing:.02em;font-weight:500;color:var(--mute);font-size:12px}
+.search{display:flex;gap:8px;margin:0 0 18px}
+.search input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:12px 14px;font-size:15px;outline:none}
+.search input:focus{border-color:var(--red)}
+button,.btn{background:linear-gradient(180deg,#e04a31,#b5321d);color:#fff;border:0;border-radius:10px;padding:11px 16px;font-weight:700;font-size:14px;cursor:pointer;white-space:nowrap}
+button:disabled{opacity:.55;cursor:default}
+button.ghost{background:var(--panel2);border:1px solid var(--line);color:var(--text);font-weight:600}
+.hero-intro{background:linear-gradient(135deg,rgba(210,65,43,.13),rgba(95,168,232,.06));border:1px solid var(--line);border-radius:16px;padding:22px;margin-bottom:18px}
+.hero-intro h1{margin:0 0 6px;font-size:26px;line-height:1.2}
+.hero-intro p{margin:6px 0;color:#c3c8d4}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.steps div{background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:13px;color:#c3c8d4}
+.steps b{display:block;color:var(--text);font-size:14px;margin-bottom:2px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.player{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.player img{width:64px;height:64px;border-radius:12px;border:1px solid var(--line)}
+.player h2{margin:0;font-size:21px;word-break:break-word}
+.muted{color:var(--mute)}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;background:var(--panel2);border:1px solid var(--line);font-size:12px;color:#c9cfdb;margin-right:6px}
+.grow{flex:1;min-width:180px}
+.matches{display:flex;flex-direction:column;gap:8px}
+.m{display:grid;grid-template-columns:6px 58px 1fr auto;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px 8px 0;cursor:pointer;color:var(--text);transition:border-color .15s,transform .15s}
+.m:hover{border-color:#3b4766;transform:translateY(-1px);text-decoration:none}
+.m .bar{height:100%;border-radius:12px 0 0 12px;align-self:stretch}
+.m.win .bar{background:var(--win)}.m.loss .bar{background:var(--loss)}
+.m img{width:58px;height:33px;border-radius:6px;object-fit:cover;background:#222}
+.m .t{font-weight:650}
+.m .s{font-size:13px;color:var(--mute)}
+.res{font-weight:800;font-size:12px;letter-spacing:.06em}.win .res{color:var(--win)}.loss .res{color:var(--loss)}
+.st{font-size:12px;padding:4px 10px;border-radius:99px;border:1px solid var(--line);background:var(--panel2);color:#c9cfdb;text-align:center;min-width:92px}
+.st.done{border-color:rgba(227,176,75,.5);color:var(--gold)}
+.st.wait{border-color:rgba(95,168,232,.5);color:var(--blue)}
+.st.no{opacity:.55}
+.grade{display:inline-grid;place-items:center;width:56px;height:56px;border-radius:14px;font-size:28px;font-weight:900;background:var(--panel2);border:2px solid var(--gold);color:var(--gold);flex:none}
+.g-A{border-color:#5fbf6a;color:#7fe08a}.g-B{border-color:#9fd36a;color:#bfe88a}.g-C{border-color:var(--gold);color:var(--gold)}.g-D{border-color:#e98b4f;color:#f3a06a}.g-F{border-color:var(--loss);color:#ff7a6e}
+.mhead{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.mhead img{width:120px;height:68px;border-radius:10px;object-fit:cover;border:1px solid var(--line)}
+.stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;margin-top:12px}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.stat b{display:block;font-size:16px}.stat span{font-size:12px;color:var(--mute)}
+.review h3{margin:18px 0 8px;font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.headline{display:flex;gap:14px;align-items:center}
+.headline p{margin:0;font-size:18px;font-weight:650;line-height:1.35}
+.well li{margin:4px 0}
+.imp{border:1px solid var(--line);border-left:3px solid var(--red);background:var(--panel2);border-radius:10px;padding:12px 14px;margin:8px 0}
+.imp .ti{font-weight:700;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.imp .when{font-size:12px;color:var(--gold);font-weight:700;background:rgba(227,176,75,.1);padding:1px 8px;border-radius:99px}
+.imp .ev{color:#b9c0cf;font-size:14px;margin:6px 0 4px}
+.imp .ev::before{content:"Data: ";color:var(--mute);font-weight:600}
+.focus{background:linear-gradient(135deg,rgba(210,65,43,.18),rgba(227,176,75,.08));border:1px solid rgba(210,65,43,.5);border-radius:12px;padding:14px;font-weight:650}
+.focus span{display:block;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--red2);margin-bottom:4px}
+details{margin-top:14px}summary{cursor:pointer;color:var(--mute)}
+pre{white-space:pre-wrap;word-break:break-word;background:#0e1118;border:1px solid var(--line);border-radius:10px;padding:12px;font-size:12px;max-height:420px;overflow:auto}
+.note{font-size:13px;color:var(--mute);margin-top:10px}
+.msg{padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel2);margin-bottom:14px}
+.msg.err{border-color:rgba(224,91,79,.6);background:rgba(224,91,79,.08)}
+.spin{display:inline-block;width:16px;height:16px;border:2px solid #fff3;border-top-color:var(--red2);border-radius:50%;animation:sp 1s linear infinite;vertical-align:-3px;margin-right:8px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.back{display:inline-block;margin-bottom:12px;color:var(--mute)}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:none;place-items:center;z-index:9;padding:16px}
+.modal.on{display:grid}.modal .card{max-width:380px;width:100%;text-align:center}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+footer{margin-top:30px;color:var(--mute);font-size:12px;line-height:1.6}
+@media (max-width:640px){.steps{grid-template-columns:1fr}.hero-intro h1{font-size:22px}.m{grid-template-columns:5px 46px 1fr;gap:10px}.m img{width:46px;height:26px}.m .st{grid-column:2/4;justify-self:start;margin-bottom:2px}.mhead img{width:96px;height:54px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header><a class="logo" href="/"><svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#b8321e"/><path d="M16 46 L32 14 L48 46 Z" fill="none" stroke="#fff" stroke-width="6" stroke-linejoin="round"/></svg><span>DOTA COACH<small>AI reviews of your public matches</small></span></a></header>
+<form class="search" id="sf"><input id="q" placeholder="Dota friend ID, Steam profile link, or OpenDota / Dotabuff link" autocomplete="off" maxlength="200" aria-label="Player"><button id="sb">Find</button></form>
+<div id="view"></div>
+<footer>Match data from <a href="https://www.opendota.com" rel="noopener" target="_blank">OpenDota</a>. Reviews are written by an AI model (gpt-oss-120b on Cloudflare Workers AI) from the match stats only, so treat them as a second opinion, not gospel. Player and match data is loaded by your browser straight from OpenDota. Only your 20 most recent public matches from the last 14 days can be reviewed, and there's a small free daily budget. Not affiliated with Valve. <a href="/admin" style="color:inherit;opacity:.35">·</a></footer>
+</div>
+<div class="modal" id="tsm"><div class="card"><b>Quick check</b><p class="muted" style="margin:6px 0 12px">Confirm you're human so bots can't burn the free AI budget.</p><div id="ts" style="display:flex;justify-content:center;min-height:70px"></div><button class="ghost" id="tsc" style="margin-top:10px">Cancel</button></div></div>
+<script>
+const SITEKEY="__SITEKEY__";
+const HEROES=__HEROES__;
+const OD="https://api.opendota.com/api";
+const MAX_AGE=14*86400, PARSE_WAIT=15*60;
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const heroImg=id=>HEROES[id]?`https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/${HEROES[id][1]}.png`:"";
+const heroN=id=>HEROES[id]?HEROES[id][0]:"Unknown hero";
+const mmss=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,"0")}`;
+const ago=t=>{const d=Date.now()/1000-t;if(d<3600)return Math.max(1,Math.round(d/60))+" min ago";if(d<86400)return Math.round(d/3600)+" h ago";return Math.round(d/86400)+" d ago"};
+const nowS=()=>Math.floor(Date.now()/1000);
+const RANKS=["Herald","Guardian","Crusader","Archon","Legend","Ancient","Divine","Immortal"];
+const rankName=rt=>{if(!rt)return"Unranked";const t=Math.floor(rt/10),s=rt%10;return t>=8?"Immortal":(RANKS[t-1]||"Unranked")+(s?" "+s:"")};
+const view=$("#view");
+let pollT=null, tsScriptLoaded=false, routeId=0;
+const lsGet=(k)=>{try{const v=JSON.parse(localStorage.getItem(k));return v&&v.e>Date.now()?v.d:null}catch{return null}};
+const lsSet=(k,d,ttl)=>{try{localStorage.setItem(k,JSON.stringify({d,e:Date.now()+ttl*1000}))}catch{}};
+// OpenDota is called from your browser (your own free quota), our Worker only sees the match you choose to review.
+async function od(path,{ttl=0,method="GET"}={}){
+  const k="od:"+path; if(ttl){const c=lsGet(k);if(c)return c}
+  let r;try{r=await fetch(OD+path,{method})}catch{throw new Error("Couldn't reach OpenDota. Check your connection or try again in a minute.")}
+  if(r.status===429)throw new Error("OpenDota is rate-limiting requests from your network. Wait a minute and try again.");
+  if(r.status===404)return null;
+  if(!r.ok)throw new Error("OpenDota error "+r.status+". Try again in a minute.");
+  const j=await r.json(); if(ttl)lsSet(k,j,ttl); return j;
+}
+async function api(path,opt={}){
+  const r=await fetch(path,{...opt,headers:{"content-type":"application/json",...(opt.headers||{})},credentials:"same-origin"});
+  let j={};try{j=await r.json()}catch{}
+  if(!r.ok){const e=new Error(j.error||("Error "+r.status));e.data=j;e.status=r.status;throw e}
+  return j;
+}
+function go(path,push=true){if(push)history.pushState({},"",path);route()}
+window.addEventListener("popstate",()=>route());
+document.addEventListener("click",e=>{const a=e.target.closest("a[data-go]");if(a&&!e.metaKey&&!e.ctrlKey){e.preventDefault();go(a.getAttribute("href"))}});
+$("#sf").addEventListener("submit",async e=>{
+  e.preventDefault();const q=$("#q").value.trim();if(!q)return;
+  $("#sb").disabled=true;
+  try{const j=await api("/api/resolve?q="+encodeURIComponent(q));go("/p/"+j.account_id)}
+  catch(err){showErr(err.message)}finally{$("#sb").disabled=false}
+});
+function showErr(m){document.querySelectorAll(".msg.err.tmp").forEach(x=>x.remove());view.insertAdjacentHTML("afterbegin",`<div class="msg err tmp">${esc(m)}</div>`);window.scrollTo(0,0)}
+function route(){
+  clearTimeout(pollT);routeId++;
+  const p=location.pathname;let m;
+  if(m=/^\/p\/(\d+)\/m\/(\d+)/.exec(p))return matchView(+m[1],+m[2]);
+  if(m=/^\/p\/(\d+)/.exec(p))return playerView(+m[1]);
+  home();
+}
+const PRIV=`Make sure <b>Expose Public Match Data</b> is enabled: in Dota 2 open Settings → Options → Social. It only applies to matches played after you turn it on.`;
+function home(){
+  document.title="Dota Coach · AI reviews of your Dota 2 matches";
+  const last=localStorage.getItem("dc_last");
+  view.innerHTML=`<section class="hero-intro"><h1>Your personal Dota 2 coach, after every game.</h1>
+  <p>Paste your Dota friend ID or a profile link. Pick a recent match and get a review that's specific to your hero, role and bracket: what cost you the game, when it happened, and one thing to fix next game.</p>
+  <div class="steps"><div><b>1 · Find your profile</b>Friend ID (in Dota: top-left of your profile), Steam link, or OpenDota/Dotabuff link.</div><div><b>2 · Pick a match</b>Any of your 20 latest public matches from the last 14 days.</div><div><b>3 · Get coached</b>Laning, item timings, deaths, vision and fights, with timestamps and numbers.</div></div>
+  <p class="note">${PRIV}</p>
+  ${last?`<p style="margin-top:12px"><a data-go href="/p/${+last}">→ Back to your last profile (${+last})</a></p>`:""}</section>`;
+}
+async function loadPlayer(aid){
+  const [profile,recent]=await Promise.all([od(`/players/${aid}`,{ttl:6*3600}),od(`/players/${aid}/recentMatches`,{ttl:120})]);
+  if(!profile||!profile.profile){const e=new Error("private");e.html=`<div class="msg err"><b>No public Dota profile found for ID ${aid}.</b><br>Check the ID. ${PRIV}</div>`;throw e}
+  const list=(Array.isArray(recent)?recent:[]).slice(0,20).map(m=>({match_id:m.match_id,hero_id:m.hero_id,win:(m.player_slot<128)===!!m.radiant_win,k:m.kills,d:m.deaths,a:m.assists,duration:m.duration,start_time:m.start_time,gpm:m.gold_per_min,xpm:m.xp_per_min,lh:m.last_hits,parsed:!!m.version,eligible:m.start_time>=nowS()-MAX_AGE&&m.duration>=600}));
+  const p=profile.profile;
+  return {account_id:aid,name:String(p.personaname||"").slice(0,64),avatar:/^https:\/\/avatars\.steamstatic\.com\/[\w./-]+$/.test(p.avatarfull||"")?p.avatarfull:null,rank:rankName(profile.rank_tier),matches:list};
+}
+async function statuses(aid,ids){try{return await api(`/api/statuses/${aid}?m=${ids.join(",")}`)}catch{return{statuses:{}}}}
+const autoKey=aid=>"dc_auto_"+aid;
+async function playerView(aid){
+  const rid=routeId;
+  view.innerHTML=`<div class="card"><span class="spin"></span>Loading player ${aid}…</div>`;
+  let d;
+  try{d=await loadPlayer(aid)}catch(e){view.innerHTML=e.html||`<div class="msg err">${esc(e.message)}</div>`;return}
+  const st=await statuses(aid,d.matches.map(m=>m.match_id));
+  if(rid!==routeId)return;
+  localStorage.setItem("dc_last",aid);
+  document.title=`${d.name||aid} · Dota Coach`;
+  const auto=JSON.parse(localStorage.getItem(autoKey(aid))||"null");
+  const seen=auto?auto.seen:0;
+  const rows=d.matches.map(m=>{
+    const s=st.statuses[m.match_id]||{};const local=lsGet("dc_job:"+m.match_id+":"+aid);
+    const badge=s.status==="done"||s.status==="basic"?`<span class="st done">Reviewed${s.grade?" · "+esc(s.grade):""}</span>`:
+      (s.status==="running"||local)?`<span class="st wait">Analyzing…</span>`:
+      m.eligible?`<span class="st">Get review</span>`:`<span class="st no">${m.duration<600?"Too short":"Too old"}</span>`;
+    const isNew=auto&&m.start_time>seen;
+    return `<a class="m ${m.win?"win":"loss"}" data-go href="/p/${aid}/m/${m.match_id}"><span class="bar"></span><img loading="lazy" src="${heroImg(m.hero_id)}" alt=""><div><div class="t">${esc(heroN(m.hero_id))} <span class="res">${m.win?"WIN":"LOSS"}</span>${isNew?` <span class="pill" style="color:var(--gold)">NEW</span>`:""}</div><div class="s">${m.k}/${m.d}/${m.a} · ${mmss(m.duration)} · ${m.gpm} GPM · ${ago(m.start_time)}${m.parsed?"":" · replay not parsed yet"}</div></div>${badge}</a>`}).join("");
+  view.innerHTML=`<div class="card player">${d.avatar?`<img src="${esc(d.avatar)}" alt="">`:""}<div class="grow"><h2>${esc(d.name||"Player "+aid)}</h2>
+   <div style="margin-top:4px"><span class="pill">${esc(d.rank)}</span><span class="pill">ID ${aid}</span><a class="pill" href="https://www.opendota.com/players/${aid}" target="_blank" rel="noopener">OpenDota ↗</a></div></div>
+   <div class="row"><button class="ghost" id="watch">${auto?"✓ Auto-review on":"Auto-review new games"}</button><button class="ghost" id="share">Copy link</button></div></div>
+   <p class="note" id="wn" style="margin:-6px 0 12px">${auto?"While this page is open (in this browser), new games are detected every 5 minutes and your newest game gets reviewed automatically.":"Turn on auto-review: when you open this page after playing, your newest game is detected and reviewed automatically. Keep the tab open between games and it checks every 5 minutes."}</p>
+   <div id="autoMsg"></div>
+   ${d.matches.length?`<div class="matches">${rows}</div>`:`<div class="msg">No public matches found. ${PRIV}</div>`}`;
+  $("#share").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(location.href);$("#share").textContent="Copied!"};
+  $("#watch").onclick=()=>{if(auto)localStorage.removeItem(autoKey(aid));else localStorage.setItem(autoKey(aid),JSON.stringify({seen:(d.matches[0]&&d.matches[0].start_time)||nowS()-3600*3}));playerView(aid)};
+  // auto-review: newest new eligible game (last 24h) without a review
+  if(auto){
+    const cand=d.matches.find(m=>m.eligible&&m.start_time>seen&&m.start_time>nowS()-86400&&!(st.statuses[m.match_id]&&st.statuses[m.match_id].status!=="failed"));
+    localStorage.setItem(autoKey(aid),JSON.stringify({seen:Math.max(seen,(d.matches[0]&&d.matches[0].start_time)||0)}));
+    if(cand){
+      const box=$("#autoMsg");
+      box.innerHTML=`<div class="msg"><span class="spin"></span>New game detected: <b>${esc(heroN(cand.hero_id))}</b> (${ago(cand.start_time)}). <a data-go href="/p/${aid}/m/${cand.match_id}">Open it</a> to follow the review.</div>`;
+      review(aid,cand.match_id,()=>{}).then(()=>{if(rid===routeId)playerView(aid)}).catch(e=>{if(rid===routeId)box.innerHTML=`<div class="msg err">Auto-review: ${esc(e.message)}</div>`});
+      return;
+    }
+    pollT=setTimeout(()=>{if(rid===routeId)playerView(aid)},5*60000);
+  }
+}
+// The review flow: fetch the match from OpenDota, ask OpenDota to parse the replay if needed, wait, then send it to the coach.
+const jobs={};
+function review(aid,mid,onState){
+  const key=mid+":"+aid; if(jobs[key])return jobs[key];
+  return jobs[key]=(async()=>{
+    try{
+      const s=await api("/api/status"); if(s.budget_exhausted)throw new Error("Today's free AI budget is used up (this site runs on a free daily allowance). Reviews resume after 00:00 UTC. Cached reviews still work.");
+      if(s.turnstile&&!s.session){onState("check");await humanCheck()}
+      let job=lsGet("dc_job:"+key)||{};
+      let match=await od(`/matches/${mid}`);
+      if(!match)throw new Error("OpenDota doesn't have this match.");
+      if(!match.version&&!(job.req>0)){onState("parse",0);try{await od(`/request/${mid}`,{method:"POST"})}catch{}job={req:nowS()};lsSet("dc_job:"+key,job,3600)}
+      while(!match.version&&nowS()-job.req<PARSE_WAIT&&!job.basic){
+        onState("parse",nowS()-job.req);
+        await new Promise(r=>setTimeout(r,20000));
+        job=lsGet("dc_job:"+key)||job;
+        match=await od(`/matches/${mid}`)||match;
+      }
+      onState("ai");
+      const pop=await od(`/heroes/${(match.players.find(p=>p.account_id===aid)||{}).hero_id}/itemPopularity`,{ttl:3*86400}).catch(()=>null);
+      trim(match);
+      const body=JSON.stringify({account_id:aid,match_id:mid,match,popularity:pop,allow_basic:!match.version});
+      const r=await withHuman(()=>api("/api/analyze",{method:"POST",body}));
+      localStorage.removeItem("dc_job:"+key);
+      return r;
+    }finally{delete jobs[key]}
+  })();
+}
+const DROP_TOP=__DROP_TOP__, DROP_PLAYER=__DROP_PLAYER__;
+function trim(m){for(const k of DROP_TOP)delete m[k];for(const p of m.players||[])for(const k of DROP_PLAYER)delete p[k];return m}
+async function matchView(aid,mid){
+  const rid=routeId;
+  const back=`<a class="back" data-go href="/p/${aid}">← All matches</a>`;
+  view.innerHTML=back+`<div class="card"><span class="spin"></span>Loading…</div>`;
+  let an,match;
+  try{[an,match]=await Promise.all([api(`/api/analysis/${mid}/${aid}`),od(`/matches/${mid}`,{ttl:120})])}catch(e){view.innerHTML=back+`<div class="msg err">${esc(e.message)}</div>`;return}
+  if(rid!==routeId)return;
+  const a=an.analysis;
+  const me=match&&match.players?match.players.find(p=>p.account_id===aid):null;
+  const hid=(me&&me.hero_id)||(a&&a.hero_id);
+  document.title=`${heroN(hid)} review · Dota Coach`;
+  const win=me?(me.player_slot<128)===!!match.radiant_win:null;
+  const head=back+`<div class="card"><div class="mhead"><img src="${heroImg(hid)}" alt=""><div class="grow"><h2 style="margin:0">${esc(heroN(hid))} ${me?`<span class="res" style="color:${win?"var(--win)":"var(--loss)"}">${win?"WIN":"LOSS"}</span>`:""}</h2>
+  <div class="muted">${me?`${me.kills}/${me.deaths}/${me.assists} · ${mmss(match.duration)} · ${ago(match.start_time)} · `:""}Match <a href="https://www.opendota.com/matches/${mid}" target="_blank" rel="noopener">${mid} ↗</a></div></div><button class="ghost" id="share">Copy link</button></div>
+  ${me?`<div class="stats"><div class="stat"><b>${me.gold_per_min}</b><span>GPM</span></div><div class="stat"><b>${me.xp_per_min}</b><span>XPM</span></div><div class="stat"><b>${me.last_hits}/${me.denies}</b><span>LH / DN</span></div><div class="stat"><b>${Math.round((me.hero_damage||0)/1000*10)/10}k</b><span>Hero damage</span></div><div class="stat"><b>${esc(rankName(me.rank_tier))}</b><span>Rank</span></div></div>`:""}</div>`;
+  let body="";
+  const eligible=match&&me&&match.start_time>=nowS()-MAX_AGE&&match.duration>=600;
+  if(a&&(a.status==="done"||a.status==="basic"))body=renderReview(a);
+  else if(a&&a.status==="running"&&!jobs[mid+":"+aid]){body=`<div class="card"><span class="spin"></span><b>The coach is writing this review…</b><p class="muted" style="margin:6px 0 0">This takes about 20 to 60 seconds.</p></div>`;pollT=setTimeout(()=>{if(rid===routeId)matchView(aid,mid)},10000)}
+  else if(eligible){
+    body=`<div class="card" id="rc"><b>No review yet.</b><p class="muted" style="margin:6px 0 12px">The coach looks at your laning, item timings, deaths, vision, fights and the enemy draft, and gives you 3 to 5 concrete points plus one focus for your next game.${match.version?"":" This replay isn't parsed yet, so we'll ask OpenDota to parse it first (usually 1 to 10 minutes)."}</p>${a&&a.status==="failed"?`<div class="msg err">Last attempt failed: ${esc(a.error||"unknown error")}</div>`:""}<button id="go">Review this match with AI</button></div>`;
+  } else if(!match){body=`<div class="msg err">OpenDota doesn't know this match.</div>`}
+  else if(!me){body=`<div class="msg err">This player isn't visible in that match. ${PRIV}</div>`}
+  else body=`<div class="msg">${match.duration<600?"Matches shorter than 10 minutes aren't reviewed.":"Only matches from the last 14 days can be reviewed."}</div>`;
+  view.innerHTML=head+body;
+  $("#share").onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(location.href);$("#share").textContent="Copied!"};
+  const start=()=>{
+    const rc=$("#rc");
+    const show=(state,waited)=>{if(rid!==routeId||!$("#rc"))return;
+      $("#rc").innerHTML=state==="check"?`<b>One quick human check first…</b><p class="muted" style="margin:6px 0 0">This keeps bots from using up the free daily AI budget. It's valid for 12 hours.</p>`:state==="parse"?`<span class="spin"></span><b>Analyzing… waiting for OpenDota to parse the replay</b><p class="muted" style="margin:6px 0 10px">Parse requested ${mmss(waited||0)} ago. Replays usually take 1 to 10 minutes; keep this tab open. If it isn't parsed within 15 minutes, you get a review from the basic stats.</p><button class="ghost" id="basic">Don't wait, review basic stats now</button>`
+        :`<span class="spin"></span><b>The coach is writing your review…</b><p class="muted" style="margin:6px 0 0">This takes about 20 to 60 seconds.</p>`;
+      const b=$("#basic");if(b)b.onclick=()=>{const k="dc_job:"+mid+":"+aid;const j=lsGet(k)||{req:nowS()};j.basic=1;lsSet(k,j,3600);b.disabled=true;b.textContent="Okay, using basic stats at the next check…"}};
+    show("check",0);
+    review(aid,mid,show).then(()=>{if(rid===routeId)matchView(aid,mid)}).catch(e=>{if(rid!==routeId)return;if(e.message==="cancelled")return matchView(aid,mid);if(rc&&$("#rc"))$("#rc").innerHTML=`<div class="msg err" style="margin:0 0 10px">${esc(e.message)}</div><button id="go">Try again</button>`;const g=$("#go");if(g)g.onclick=start});
+  };
+  const g=$("#go");if(g)g.onclick=start;
+  if(eligible&&!a&&(lsGet("dc_job:"+mid+":"+aid)||jobs[mid+":"+aid]))start();   // resume a review that was waiting for a parse
+}
+function renderReview(a){
+  const r=a.review||{};
+  const gl=(r.grade||"?")[0];
+  return `<div class="card review">
+  ${a.status==="basic"?`<div class="msg">The replay wasn't parsed, so this review only uses the basic end-of-game stats.</div>`:""}
+  <div class="headline"><span class="grade g-${esc(gl)}" title="Coach's grade for your own play">${esc(r.grade||"?")}</span><p>${esc(r.headline||"")}</p></div>
+  <p style="color:#c9cfdb">${esc(r.summary||"")}</p>
+  ${(r.improve||[]).length?`<h3>What to fix, in order of impact</h3>${r.improve.map((x,i)=>`<div class="imp"><div class="ti">${i+1}. ${esc(x.title)} ${x.when?`<span class="when">${esc(x.when)}</span>`:""}</div>${x.evidence?`<div class="ev">${esc(x.evidence)}</div>`:""}<div>${esc(x.advice)}</div></div>`).join("")}`:""}
+  ${(r.went_well||[]).length?`<h3>What went well</h3><ul class="well">${r.went_well.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
+  ${r.next_game_focus?`<h3>Next game</h3><div class="focus"><span>Your one focus</span>${esc(r.next_game_focus)}</div>`:""}
+  <details><summary>Show the match data the coach saw</summary><pre>${esc(JSON.stringify(a.facts,null,1))}</pre></details>
+  <p class="note">Written by ${esc(a.model||"AI")} ${a.source==="auto"?"(auto-review) ":""}on ${new Date(a.updated_at*1000).toLocaleString()}. One review per match, shared with anyone who opens this link.</p></div>`;
+}
+// Turnstile: get a short-lived verified session cookie, then retry the action
+async function withHuman(fn){
+  try{return await fn()}catch(e){if(!(e.data&&e.data.need_turnstile)||!SITEKEY)throw e}
+  await humanCheck();
+  return fn();
+}
+function humanCheck(){
+  if(!SITEKEY)return Promise.resolve();
+  return new Promise((res,rej)=>{
+    const modal=$("#tsm");modal.classList.add("on");
+    const done=(ok,err)=>{modal.classList.remove("on");$("#ts").innerHTML="";ok?res():rej(err||new Error("cancelled"))};
+    $("#tsc").onclick=()=>done(false);
+    const render=()=>window.turnstile.render("#ts",{sitekey:SITEKEY,theme:"dark",callback:async tok=>{
+      try{await api("/api/session",{method:"POST",body:JSON.stringify({token:tok})});done(true)}catch(e){done(false,e)}
+    },"error-callback":()=>done(false,new Error("Verification failed. Please reload and try again."))});
+    if(window.turnstile)return render();
+    if(!tsScriptLoaded){tsScriptLoaded=true;const s=document.createElement("script");s.src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";s.async=true;s.onload=render;document.head.appendChild(s)}
+    else{const iv=setInterval(()=>{if(window.turnstile){clearInterval(iv);render()}},200)}
+  });
+}
+route();
+</script>
+</body>
+</html>

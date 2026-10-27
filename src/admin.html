@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Dota Coach admin</title>
+<style>body{background:#0b0d12;color:#e7e9ee;font:14px/1.5 system-ui,sans-serif;max-width:980px;margin:0 auto;padding:20px}input,button{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid #273046;background:#141821;color:#e7e9ee}button{cursor:pointer;background:#b5321d;border:0;color:#fff;font-weight:700}pre{white-space:pre-wrap;background:#141821;border:1px solid #273046;border-radius:10px;padding:12px;font-size:12px}.k{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin:12px 0}.k div{background:#141821;border:1px solid #273046;border-radius:10px;padding:10px}.k b{display:block;font-size:20px}</style></head>
+<body><h2>Dota Coach · usage</h2><form id="f"><input id="s" type="password" placeholder="Admin secret" autocomplete="current-password" style="width:320px"> <button>Load</button></form>
+<div id="o"></div>
+<script>
+const $=s=>document.querySelector(s);const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+$("#s").value=sessionStorage.getItem("dc_admin")||"";
+async function load(){const k=$("#s").value;sessionStorage.setItem("dc_admin",k);
+ const r=await fetch("/api/admin",{headers:{authorization:"Bearer "+k}});const j=await r.json();
+ if(!r.ok){$("#o").innerHTML="<p>"+esc(j.error)+"</p>";return}
+ const b=j.budget;$("#o").innerHTML=`<div class="k"><div><b>${b.neurons} / ${b.limit_neurons}</b>neurons today (UTC)</div><div><b>${b.count} / ${b.limit_count}</b>AI reviews today</div><div><b>${b.exhausted?"YES":"no"}</b>budget exhausted${b.forced?" (forced)":""}</div><div><b>${j.opendota_calls_today}</b>OpenDota calls today</div><div><b>${j.watched_players}</b>watched players</div></div><pre>${esc(JSON.stringify(j,null,1))}</pre>`}
+$("#f").onsubmit=e=>{e.preventDefault();load()};if($("#s").value)load();
+</script></body></html>

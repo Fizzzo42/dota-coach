@@ -1,0 +1,1 @@
+{"name":"dota-coach","private":true,"type":"module","scripts":{"build":"node scripts/build.mjs"},"devDependencies":{"better-sqlite3":"^12.11.1","esbuild":"^0.25.0"}}
