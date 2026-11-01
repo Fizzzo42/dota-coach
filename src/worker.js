@@ -171,7 +171,36 @@ function sanitize(v, depth = 0, budget = { n: 0 }) {
   if (typeof v === "object") { const out = {}; for (const k of Object.keys(v)) { if (!SAFE_STR.test(k) || !k) continue; const y = sanitize(v[k], depth + 1, budget); if (y !== undefined) out[k] = y; } return out; }
   return undefined;
 }
-const isParsed = (match) => !!(match.version || (match.od_data && match.od_data.has_parsed));
+// A replay counts as parsed only when OpenDota stamped a parser version, didn't flag it unparsed, and the player has per-minute timelines.
+const NOT_PARSED_MSG = "Replay not parsed yet. Ask OpenDota to parse it, then try again in a few minutes (usually 1 to 10).";
+function isParsed(match, aid) {
+  if (!match || !(Number(match.version) > 0)) return false;
+  if (match.od_data && match.od_data.has_parsed === false) return false;
+  const me = Array.isArray(match.players) ? match.players.find((p) => p && Number(p.account_id) === aid) : null;
+  return !!(me && Array.isArray(me.gold_t) && me.gold_t.length >= 5 && Array.isArray(me.lh_t) && me.lh_t.length >= 5);
+}
+// Second opinion straight from OpenDota, so a doctored upload can't pass as parsed.
+// Returns true / false, or null when OpenDota can't be asked (Worker IPs are often rate-limited by OpenDota; see README).
+// Only the first bytes are read: OpenDota puts "version" first in a parsed match, and an unparsed match is ~20 KB with od_data.has_parsed=false.
+async function openDotaParsed(env, mid) {
+  const ck = "odparsed:" + mid;
+  try { const c = await cacheGet(env, ck); if (c) return c.parsed; } catch {}
+  let res;
+  try {
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 4000);
+    try { res = await fetch(`https://api.opendota.com/api/matches/${mid}`, { headers: { "user-agent": "dota-coach" }, signal: ctl.signal });
+      if (!res.ok) { res.body && res.body.cancel().catch(() => {}); return null; }
+      const reader = res.body.getReader(), dec = new TextDecoder(); let txt = "";
+      while (txt.length < 65536) {
+        const { done, value } = await reader.read(); if (done) break; txt += dec.decode(value, { stream: true });
+        if (/"version":\s*\d/.test(txt.slice(0, 200)) || /"has_parsed":\s*true/.test(txt)) { reader.cancel().catch(() => {}); await cachePut(env, ck, { parsed: true }, 30 * 86400); return true; }
+        if (/"has_parsed":\s*false/.test(txt)) { reader.cancel().catch(() => {}); return false; }
+      }
+      reader.cancel().catch(() => {});
+      return /"version":\s*null/.test(txt) ? false : null;
+    } finally { clearTimeout(to); }
+  } catch { return null; }
+}
 // Plausibility checks on the uploaded match. They stop junk and keep the "recent matches only" rule; see README for the trust model.
 function checkMatch(match, mid, aid) {
   if (!match || typeof match !== "object" || Number(match.match_id) !== mid || !Array.isArray(match.players) || match.players.length < 2 || match.players.length > 24)
@@ -220,12 +249,16 @@ async function apiAnalyze(env, req, ipH) {
   if (existing && existing.status === "running" && existing.updated_at > now() - 300) return json({ cached: true, analysis: publicRow(existing) });
   const admin = await isAdmin(env, req);
   const sid = admin ? "admin" : await getSession(env, req);
+  if (!body.match || typeof body.match !== "object") throw new HttpError(400, "Missing match data.");
+  // Parse gate, part 1 (cheap, before Turnstile): an upload that doesn't even claim to be parsed is refused right away.
+  if (!(Number(body.match.version) > 0)) throw new HttpError(409, NOT_PARSED_MSG, { need_parse: true });
   if (turnstileOn(env) && !sid) throw new HttpError(401, "Please confirm you're human first.", { need_turnstile: true });
-  if (!body.match) throw new HttpError(400, "Missing match data.");
   const match = sanitize(trimMatch(body.match));
   const me = checkMatch(match, mid, aid);
-  const parsed = isParsed(match);
-  if (!parsed && !body.allow_basic) throw new HttpError(409, "This replay isn't parsed yet.", { need_parse: true });
+  // Parse gate, part 2: the sanitized upload must carry parsed timelines, and OpenDota itself must not say "unparsed".
+  // Both run before any budget, quota or AI call, so a refused request costs the visitor nothing.
+  if (!isParsed(match, aid)) throw new HttpError(409, NOT_PARSED_MSG, { need_parse: true });
+  if ((await openDotaParsed(env, mid)) === false) throw new HttpError(409, NOT_PARSED_MSG, { need_parse: true, verified: "opendota" });
   if ((await budgetState(env)).exhausted) throw new HttpError(429, BUDGET_MSG, { budget: true });
   const d = day();
   if (!admin && !(await take(env, `ip:${d}:${ipH}`, CFG.PER_IP_DAY))) throw new HttpError(429, `Daily limit reached: ${CFG.PER_IP_DAY} new reviews per visitor per day. Already-reviewed matches stay free to view.`);
@@ -246,7 +279,7 @@ async function apiAnalyze(env, req, ipH) {
     throw e instanceof HttpError ? e : new HttpError(500, "Review failed.");
   }
   await env.DB.prepare("UPDATE analyses SET status=?3, facts=?4, review=?5, model=?6, in_tok=?7, out_tok=?8, neurons=?9, error=NULL, updated_at=?10 WHERE match_id=?1 AND account_id=?2")
-    .bind(mid, aid, parsed ? "done" : "basic", JSON.stringify(facts), JSON.stringify(ai.review), CFG.MODEL, ai.inTok, ai.outTok, ai.neurons, now()).run();
+    .bind(mid, aid, "done", JSON.stringify(facts), JSON.stringify(ai.review), CFG.MODEL, ai.inTok, ai.outTok, ai.neurons, now()).run();
   return json({ cached: false, analysis: publicRow(await getRow(env, mid, aid)) });
 }
 async function apiStatuses(env, aid, url) {
@@ -284,6 +317,14 @@ async function apiAdmin(env, req, url) {
       const mid = validMatch(body.match_id), aid = validId(body.account_id); if (!mid || !aid) throw new HttpError(400, "Invalid IDs.");
       const r = await env.DB.prepare("DELETE FROM analyses WHERE match_id=?1 AND account_id=?2").bind(mid, aid).run();
       return json({ ok: true, deleted: r.meta.changes });
+    }
+    if (body.action === "probe_opendota") { // diagnostics: can the Worker reach OpenDota right now? (the parse gate's cross-check depends on it)
+      const mid = validMatch(body.match_id); if (!mid) throw new HttpError(400, "Invalid match ID.");
+      let status = null, headers = {}, snippet = "";
+      try { const r = await fetch(`https://api.opendota.com/api/matches/${mid}`, { headers: { "user-agent": "dota-coach" } }); status = r.status;
+        for (const k of ["x-rate-limit-remaining-day", "x-rate-limit-remaining-minute", "retry-after"]) headers[k] = r.headers.get(k);
+        snippet = (await r.text()).slice(0, 160); } catch (e) { snippet = "fetch error: " + String(e.message || e).slice(0, 160); }
+      return json({ status, headers, snippet, verdict: await openDotaParsed(env, mid) });
     }
     throw new HttpError(400, "Unknown action");
   }

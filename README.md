@@ -20,8 +20,8 @@ Browser (single page, src/ui.html)
 
 **Review flow.**
 1. The page checks `/api/status` (budget and session). If needed, it shows the Turnstile check and gets a session cookie.
-2. It fetches `/matches/{id}`. If the replay isn't parsed, it sends `POST /request/{id}` to OpenDota and shows "Analyzing… waiting for OpenDota to parse". It re-checks every 20 s.
-3. If parsing takes more than 15 minutes, or the visitor clicks "Don't wait", the review uses basic stats only (`status: basic`).
+2. It fetches `/matches/{id}`. **A review can only be requested once OpenDota has parsed the replay.** Until then the match page shows a disabled "Replay not parsed on OpenDota yet" button, a "Request parse" button (`POST /request/{id}` to OpenDota, from the visitor's browser, at most once per 10 min per match) and "Check again". After a parse request the page re-checks every 30 s, up to 30 times (~15 min), and unlocks the button once the replay is parsed. The match list shows "Not parsed yet" for those games. Auto-review requests the parse and picks the game up at a later 5-minute check once it's parsed.
+3. The parse gate is also enforced by the Worker (see below), so there is no basic-stats fallback any more. Old `basic` reviews stay viewable.
 4. The page drops unused heavy fields (`src/trim.js`) and POSTs the match to `/api/analyze`. That's about 140 KB for a parsed match.
 5. The Worker sanitizes the data, checks it, builds the fact sheet (`src/facts.js`), calls the model once, and stores the result in D1 forever.
 
@@ -46,6 +46,7 @@ The prompt (`src/prompt.js`) tells the model to use only these facts. General kn
 | New reviews per browser session per day | 8 |
 | New reviews per Dota account per day | 6 |
 | Only recent matches | last 14 days, ≥ 10 min, the account must be in the match |
+| Parsed replays only | `/api/analyze` returns `409 {"error":"Replay not parsed yet…","need_parse":true}` unless the upload has a parser `version`, isn't flagged `od_data.has_parsed=false`, and the player has `gold_t`/`lh_t` timelines. The Worker also asks OpenDota itself (`/matches/{id}`, reads only the first bytes, 4 s timeout, positive answers cached 30 days) and refuses if OpenDota says unparsed. If OpenDota can't be reached from the Worker, the upload check decides. **As of 2026-11-01 that is always the case**: the probe below got `429 minute rate limit exceeded` (remaining-day −26,398) from the Worker, so in practice the gate trusts the uploaded data, like the rest of the trust model. All of this runs before the budget, quotas and the AI call, so a refused request uses no quota (only the per-minute burst counter). Admin/`watch.mjs` requests are gated too. |
 | Burst limits | RL 60/min (all API), RL_HEAVY 10/min (POST + resolve), plus an exact D1 counter of 12/min for the same routes |
 | Input validation | numeric IDs only; POST must be same-origin JSON; 8 KB body cap (1.5 MB for `/api/analyze`) |
 | No user text reaches the model | uploaded match JSON is sanitized so only numbers, booleans and `[A-Za-z0-9_]{0,64}` strings survive (no names, chat or sentences) |
@@ -56,7 +57,7 @@ The prompt (`src/prompt.js`) tells the model to use only these facts. General kn
 - A wrong review of that match.
 - It still costs them Turnstile solves and counts against every cap above.
 
-Since only the first review of a (match, player) pair is stored, they could also pre-empt the real review of their own recent match. The owner can delete a bad review with the admin `delete_review` action.
+The parse gate's OpenDota cross-check stops someone from passing an unparsed match off as parsed whenever OpenDota answers the Worker. Since only the first review of a (match, player) pair is stored, they could also pre-empt the real review of their own recent match. The owner can delete a bad review with the admin `delete_review` action.
 
 ## Costs
 
@@ -91,6 +92,12 @@ Simulate an exhausted budget for N minutes, then switch it back:
 ```bash
 curl -s -X POST $S/api/admin -H "$A" -H 'content-type: application/json' -d '{"action":"force_budget_exhausted","minutes":5}'
 curl -s -X POST $S/api/admin -H "$A" -H 'content-type: application/json' -d '{"action":"force_budget_exhausted","off":true}'
+```
+
+Check whether the Worker can reach OpenDota right now (the parse gate's cross-check needs it):
+
+```bash
+curl -s -X POST $S/api/admin -H "$A" -H 'content-type: application/json' -d '{"action":"probe_opendota","match_id":123}'
 ```
 
 Delete a review so it can be regenerated:
@@ -133,7 +140,7 @@ The D1 schema is in `src/schema.sql`. Database `dota-coach` has id `a8c5770b-243
 
 - **Visitor-supplied data.** OpenDota data is fetched by the visitor's browser, so reviews depend on the visitor's OpenDota quota (60/min, about 2-3k/day per IP). The trust model is described above.
 - **No background auto-review from the Worker.** It needs the page to be open, or the local `watch.mjs`.
-- **Parse waits happen in the open tab.** If the visitor closes it, the parse request still goes to OpenDota, and the review resumes the next time the match page is opened.
+- **Parse waits happen in the open tab.** If the visitor closes it, the parse request still goes to OpenDota, and the button is unlocked the next time the match page is opened after parsing finished. Replays OpenDota can't parse (e.g. expired replays) can't be reviewed.
 - **Patch-sensitive constants.** Hero, item and ability constants are baked in, so rerun `gen_constants.py` after a big patch. The model's general Dota knowledge may lag the current patch. Ability and item advice is prompted to stick to the hero's real abilities, but it can still be off.
 - **No timing benchmarks.** Item benchmarks are popularity only; there's no "typical timing in your bracket" dataset.
 - **Approximate burst limits.** The Rate Limiting binding is approximate and per location; the D1 counter backs it up. Rotating-IP attackers are still bounded by Turnstile, the per-session, per-player and global caps.

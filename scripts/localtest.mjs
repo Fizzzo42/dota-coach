@@ -12,6 +12,10 @@ const D1 = { async batch(sts) { const out = []; for (const st of sts) out.push(s
 let aiCalls = 0;
 const AI = { async run(model, inp) { aiCalls++; return { choices: [{ message: { content: JSON.stringify({ headline: "Mock", grade: "B", summary: "s", went_well: ["a"], improve: [{ title: "t", when: "1:00", evidence: "e", advice: "x" }], next_game_focus: "f" }) } }], usage: { prompt_tokens: 3000, completion_tokens: 1500, neurons: 230 } }; } };
 const env = { DB: D1, AI, SESSION_KEY: "k", ADMIN_SECRET: "adm" };
+// OpenDota as seen from the Worker: per-match canned answers, otherwise 429 (like the real shared Worker IPs)
+const OD = {}; let odCalls = 0; const realFetch = globalThis.fetch;
+globalThis.fetch = async (u, o) => { const m = /api\.opendota\.com\/api\/matches\/(\d+)/.exec(String(u)); if (!m) return realFetch(u, o); odCalls++;
+  return OD[m[1]] ? new Response(OD[m[1]]) : new Response('{"error":"daily api limit exceeded"}', { status: 429 }); };
 const call = async (path, opt = {}) => { const r = await W.fetch(new Request("https://x.test" + path, { ...opt, headers: { "content-type": "application/json", "cf-connecting-ip": opt.ip || "1.2.3." + (Math.floor(Math.random() * 250) + 1), ...(opt.headers || {}) } }), env, { waitUntil() {} }); return [r.status, await r.json().catch(() => null)]; };
 const aid = 428953965;
 const m1 = JSON.parse(fs.readFileSync("sample/m1.json", "utf8")), m0 = JSON.parse(fs.readFileSync("sample/m0.json", "utf8")), pop = JSON.parse(fs.readFileSync("sample/pop.json", "utf8"));
@@ -23,7 +27,18 @@ const { buildFacts } = await import("../src/facts.js");
 console.log("facts identical to unsanitized:", JSON.stringify(buildFacts(JSON.parse(fs.readFileSync("sample/m1.json", "utf8")), aid, pop)) === JSON.stringify(a.analysis.facts));
 console.log("again", (await post({ account_id: aid, match_id: m1.match_id }))[1].cached, "aiCalls", aiCalls);
 console.log("unparsed no allow", await post({ account_id: aid, match_id: m0.match_id, match: m0 }));
-console.log("unparsed basic", (await post({ account_id: aid, match_id: m0.match_id, match: m0, allow_basic: true }))[1].analysis.status);
+// ---- parse gate: none of these may reach the AI or touch any quota ----
+const before = aiCalls, ctr = async () => JSON.stringify((await call("/api/admin", { headers: { authorization: "Bearer adm" } }))[1].top_counters_today.filter((c) => !c.k.startsWith("burst:")));
+const c0 = await ctr();
+console.log("unparsed + allow_basic (old bypass)", await post({ account_id: aid, match_id: m0.match_id, match: m0, allow_basic: true }));
+const fake1 = JSON.parse(JSON.stringify(m0)); fake1.version = 22; console.log("fake version, no timelines", await post({ account_id: aid, match_id: m0.match_id, match: fake1 }));
+const fake2 = JSON.parse(JSON.stringify(m1)); fake2.match_id = 4242; for (const p of fake2.players) if (p.account_id === aid) p.account_id = aid;
+OD["4242"] = JSON.stringify({ match_id: 4242, players: [], od_data: { has_api: true, has_parsed: false } });
+console.log("doctored upload, OpenDota says unparsed", await post({ account_id: aid, match_id: 4242, match: fake2 }));
+console.log("admin is gated too", (await post({ account_id: aid, match_id: m0.match_id, match: m0 }, { headers: { authorization: "Bearer adm" } }))[0]);
+console.log("gate cost nothing: aiCalls", aiCalls - before, "counters unchanged", c0 === await ctr());
+const ok = JSON.parse(JSON.stringify(m1)); ok.match_id = 4343; OD["4343"] = JSON.stringify({ version: 22, match_id: 4343, od_data: { has_parsed: true } });
+console.log("parsed + OpenDota confirms", (await post({ account_id: aid, match_id: 4343, match: ok }))[1].analysis.status, "odCalls", odCalls);
 const evil = JSON.parse(JSON.stringify(m1)); evil.match_id = 1; console.log("mismatch", await post({ account_id: aid, match_id: m1.match_id + 1, match: evil }));
 const old = JSON.parse(JSON.stringify(m1)); old.match_id = 5; old.start_time -= 30 * 86400; console.log("old", await post({ account_id: aid, match_id: 5, match: old }));
 console.log("not in match", await post({ account_id: 12345, match_id: m1.match_id, match: m1 }));

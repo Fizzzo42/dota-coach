@@ -93,7 +93,7 @@ footer{margin-top:30px;color:var(--mute);font-size:12px;line-height:1.6}
 const SITEKEY="__SITEKEY__";
 const HEROES=__HEROES__;
 const OD="https://api.opendota.com/api";
-const MAX_AGE=14*86400, PARSE_WAIT=15*60;
+const MAX_AGE=14*86400;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const heroImg=id=>HEROES[id]?`https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/${HEROES[id][1]}.png`:"";
@@ -170,9 +170,10 @@ async function playerView(aid){
   const auto=JSON.parse(localStorage.getItem(autoKey(aid))||"null");
   const seen=auto?auto.seen:0;
   const rows=d.matches.map(m=>{
-    const s=st.statuses[m.match_id]||{};const local=lsGet("dc_job:"+m.match_id+":"+aid);
+    const s=st.statuses[m.match_id]||{};
     const badge=s.status==="done"||s.status==="basic"?`<span class="st done">Reviewed${s.grade?" · "+esc(s.grade):""}</span>`:
-      (s.status==="running"||local)?`<span class="st wait">Analyzing…</span>`:
+      s.status==="running"?`<span class="st wait">Analyzing…</span>`:
+      m.eligible&&!m.parsed?`<span class="st no" title="The AI review unlocks once OpenDota has parsed the replay">Not parsed yet</span>`:
       m.eligible?`<span class="st">Get review</span>`:`<span class="st no">${m.duration<600?"Too short":"Too old"}</span>`;
     const isNew=auto&&m.start_time>seen;
     return `<a class="m ${m.win?"win":"loss"}" data-go href="/p/${aid}/m/${m.match_id}"><span class="bar"></span><img loading="lazy" src="${heroImg(m.hero_id)}" alt=""><div><div class="t">${esc(heroN(m.hero_id))} <span class="res">${m.win?"WIN":"LOSS"}</span>${isNew?` <span class="pill" style="color:var(--gold)">NEW</span>`:""}</div><div class="s">${m.k}/${m.d}/${m.a} · ${mmss(m.duration)} · ${m.gpm} GPM · ${ago(m.start_time)}${m.parsed?"":" · replay not parsed yet"}</div></div>${badge}</a>`}).join("");
@@ -187,7 +188,12 @@ async function playerView(aid){
   // auto-review: newest new eligible game (last 24h) without a review
   if(auto){
     const cand=d.matches.find(m=>m.eligible&&m.start_time>seen&&m.start_time>nowS()-86400&&!(st.statuses[m.match_id]&&st.statuses[m.match_id].status!=="failed"));
-    localStorage.setItem(autoKey(aid),JSON.stringify({seen:Math.max(seen,(d.matches[0]&&d.matches[0].start_time)||0)}));
+    if(cand&&!cand.parsed){   // auto-review waits for the parse: ask OpenDota once, keep "seen" so the game is picked up again at the next check
+      requestParse(cand.match_id).catch(()=>{});
+      $("#autoMsg").innerHTML=`<div class="msg">New game detected: <b>${esc(heroN(cand.hero_id))}</b> (${ago(cand.start_time)}). Its replay isn't parsed on OpenDota yet, so the review starts once it is (checked every 5 minutes while this tab is open).</div>`;
+      pollT=setTimeout(()=>{if(rid===routeId)playerView(aid)},5*60000);return;
+    }
+    localStorage.setItem(autoKey(aid),JSON.stringify({seen:Math.max(seen,(d.matches[0]&&d.matches[0].start_time)||0)}));   // (only reached when cand is parsed or absent)
     if(cand){
       const box=$("#autoMsg");
       box.innerHTML=`<div class="msg"><span class="spin"></span>New game detected: <b>${esc(heroN(cand.hero_id))}</b> (${ago(cand.start_time)}). <a data-go href="/p/${aid}/m/${cand.match_id}">Open it</a> to follow the review.</div>`;
@@ -197,31 +203,32 @@ async function playerView(aid){
     pollT=setTimeout(()=>{if(rid===routeId)playerView(aid)},5*60000);
   }
 }
-// The review flow: fetch the match from OpenDota, ask OpenDota to parse the replay if needed, wait, then send it to the coach.
+// The review flow: an AI review can only be requested once OpenDota has parsed the replay (the Worker enforces this too).
+const parsedOk=m=>!!(m&&m.version&&!(m.od_data&&m.od_data.has_parsed===false));
+// Ask OpenDota to parse a replay (at most once per match per 10 minutes from this browser).
+async function requestParse(mid){
+  const k="dc_parse:"+mid; if(lsGet(k))return false;
+  await od(`/request/${mid}`,{method:"POST"});
+  lsSet(k,{t:nowS()},600);
+  return true;
+}
+// Fresh match fetch that also refreshes the short local cache used by the match page.
+async function freshMatch(mid){const m=await od(`/matches/${mid}`);if(m)lsSet("od:/matches/"+mid,m,120);return m}
 const jobs={};
 function review(aid,mid,onState){
   const key=mid+":"+aid; if(jobs[key])return jobs[key];
   return jobs[key]=(async()=>{
     try{
+      const match=await freshMatch(mid);
+      if(!match)throw new Error("OpenDota doesn't have this match.");
+      if(!parsedOk(match))throw Object.assign(new Error("Replay not parsed on OpenDota yet. Request a parse and try again once it's done."),{need_parse:true});
       const s=await api("/api/status"); if(s.budget_exhausted)throw new Error("Today's free AI budget is used up (this site runs on a free daily allowance). Reviews resume after 00:00 UTC. Cached reviews still work.");
       if(s.turnstile&&!s.session){onState("check");await humanCheck()}
-      let job=lsGet("dc_job:"+key)||{};
-      let match=await od(`/matches/${mid}`);
-      if(!match)throw new Error("OpenDota doesn't have this match.");
-      if(!match.version&&!(job.req>0)){onState("parse",0);try{await od(`/request/${mid}`,{method:"POST"})}catch{}job={req:nowS()};lsSet("dc_job:"+key,job,3600)}
-      while(!match.version&&nowS()-job.req<PARSE_WAIT&&!job.basic){
-        onState("parse",nowS()-job.req);
-        await new Promise(r=>setTimeout(r,20000));
-        job=lsGet("dc_job:"+key)||job;
-        match=await od(`/matches/${mid}`)||match;
-      }
       onState("ai");
       const pop=await od(`/heroes/${(match.players.find(p=>p.account_id===aid)||{}).hero_id}/itemPopularity`,{ttl:3*86400}).catch(()=>null);
       trim(match);
-      const body=JSON.stringify({account_id:aid,match_id:mid,match,popularity:pop,allow_basic:!match.version});
-      const r=await withHuman(()=>api("/api/analyze",{method:"POST",body}));
-      localStorage.removeItem("dc_job:"+key);
-      return r;
+      const body=JSON.stringify({account_id:aid,match_id:mid,match,popularity:pop});
+      return await withHuman(()=>api("/api/analyze",{method:"POST",body}));
     }finally{delete jobs[key]}
   })();
 }
@@ -247,7 +254,8 @@ async function matchView(aid,mid){
   if(a&&(a.status==="done"||a.status==="basic"))body=renderReview(a);
   else if(a&&a.status==="running"&&!jobs[mid+":"+aid]){body=`<div class="card"><span class="spin"></span><b>The coach is writing this review…</b><p class="muted" style="margin:6px 0 0">This takes about 20 to 60 seconds.</p></div>`;pollT=setTimeout(()=>{if(rid===routeId)matchView(aid,mid)},10000)}
   else if(eligible){
-    body=`<div class="card" id="rc"><b>No review yet.</b><p class="muted" style="margin:6px 0 12px">The coach looks at your laning, item timings, deaths, vision, fights and the enemy draft, and gives you 3 to 5 concrete points plus one focus for your next game.${match.version?"":" This replay isn't parsed yet, so we'll ask OpenDota to parse it first (usually 1 to 10 minutes)."}</p>${a&&a.status==="failed"?`<div class="msg err">Last attempt failed: ${esc(a.error||"unknown error")}</div>`:""}<button id="go">Review this match with AI</button></div>`;
+    const ready=parsedOk(match);
+    body=`<div class="card" id="rc"><b>No review yet.</b><p class="muted" style="margin:6px 0 12px">The coach looks at your laning, item timings, deaths, vision, fights and the enemy draft, and gives you 3 to 5 concrete points plus one focus for your next game.</p>${a&&a.status==="failed"?`<div class="msg err">Last attempt failed: ${esc(a.error||"unknown error")}</div>`:""}${ready?"":`<div class="msg" id="pmsg" style="margin:0 0 12px"><b>Replay not parsed on OpenDota yet.</b> The AI review needs the parsed replay (laning, timings, deaths, vision), so it unlocks once OpenDota has parsed it. Parsing usually takes 1 to 10 minutes after a parse request. <span id="pst" class="muted"></span></div>`}<div class="row"><button id="go"${ready?"":" disabled title=\"Replay not parsed on OpenDota yet\""}>${ready?"Review this match with AI":"Replay not parsed on OpenDota yet"}</button>${ready?"":`<button class="ghost" id="preq">Request parse</button><button class="ghost" id="pchk">Check again</button>`}</div></div>`;
   } else if(!match){body=`<div class="msg err">OpenDota doesn't know this match.</div>`}
   else if(!me){body=`<div class="msg err">This player isn't visible in that match. ${PRIV}</div>`}
   else body=`<div class="msg">${match.duration<600?"Matches shorter than 10 minutes aren't reviewed.":"Only matches from the last 14 days can be reviewed."}</div>`;
@@ -256,14 +264,33 @@ async function matchView(aid,mid){
   const start=()=>{
     const rc=$("#rc");
     const show=(state,waited)=>{if(rid!==routeId||!$("#rc"))return;
-      $("#rc").innerHTML=state==="check"?`<b>One quick human check first…</b><p class="muted" style="margin:6px 0 0">This keeps bots from using up the free daily AI budget. It's valid for 12 hours.</p>`:state==="parse"?`<span class="spin"></span><b>Analyzing… waiting for OpenDota to parse the replay</b><p class="muted" style="margin:6px 0 10px">Parse requested ${mmss(waited||0)} ago. Replays usually take 1 to 10 minutes; keep this tab open. If it isn't parsed within 15 minutes, you get a review from the basic stats.</p><button class="ghost" id="basic">Don't wait, review basic stats now</button>`
-        :`<span class="spin"></span><b>The coach is writing your review…</b><p class="muted" style="margin:6px 0 0">This takes about 20 to 60 seconds.</p>`;
-      const b=$("#basic");if(b)b.onclick=()=>{const k="dc_job:"+mid+":"+aid;const j=lsGet(k)||{req:nowS()};j.basic=1;lsSet(k,j,3600);b.disabled=true;b.textContent="Okay, using basic stats at the next check…"}};
+      $("#rc").innerHTML=state==="check"?`<b>One quick human check first…</b><p class="muted" style="margin:6px 0 0">This keeps bots from using up the free daily AI budget. It's valid for 12 hours.</p>`
+        :`<span class="spin"></span><b>The coach is writing your review…</b><p class="muted" style="margin:6px 0 0">This takes about 20 to 60 seconds.</p>`};
     show("check",0);
-    review(aid,mid,show).then(()=>{if(rid===routeId)matchView(aid,mid)}).catch(e=>{if(rid!==routeId)return;if(e.message==="cancelled")return matchView(aid,mid);if(rc&&$("#rc"))$("#rc").innerHTML=`<div class="msg err" style="margin:0 0 10px">${esc(e.message)}</div><button id="go">Try again</button>`;const g=$("#go");if(g)g.onclick=start});
+    review(aid,mid,show).then(()=>{if(rid===routeId)matchView(aid,mid)}).catch(e=>{if(rid!==routeId)return;if(e.message==="cancelled"||e.need_parse||(e.data&&e.data.need_parse))return matchView(aid,mid);if(rc&&$("#rc"))$("#rc").innerHTML=`<div class="msg err" style="margin:0 0 10px">${esc(e.message)}</div><button id="go">Try again</button>`;const g=$("#go");if(g)g.onclick=start});
   };
-  const g=$("#go");if(g)g.onclick=start;
-  if(eligible&&!a&&(lsGet("dc_job:"+mid+":"+aid)||jobs[mid+":"+aid]))start();   // resume a review that was waiting for a parse
+  const g=$("#go");if(g&&!g.disabled)g.onclick=start;
+  // Not parsed yet: offer a parse request and re-check OpenDota every 30 s (at most 30 times, ~15 min) until the button can unlock.
+  if(eligible&&!parsedOk(match)&&$("#preq")){
+    const pst=$("#pst"), preq=$("#preq"), pchk=$("#pchk"); let checks=0;
+    const setSt=t=>{if(rid===routeId&&pst)pst.textContent=t};
+    const recheck=async(manual)=>{
+      if(rid!==routeId)return;
+      clearTimeout(pollT); pchk.disabled=true; setSt("Checking OpenDota…");
+      let m=null; try{m=await freshMatch(mid)}catch(e){setSt(e.message)}
+      if(rid!==routeId)return;
+      pchk.disabled=false;
+      if(parsedOk(m))return matchView(aid,mid);
+      checks++;
+      if(lsGet("dc_parse:"+mid)&&checks<30){setSt(`Not parsed yet (checked ${new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}). Checking again automatically every 30 s.`);pollT=setTimeout(()=>recheck(false),30000)}
+      else if(m)setSt(checks>=30?"Still not parsed after 15 minutes of checks. OpenDota may be busy, or the replay may not be available (replays expire after about 2 weeks). Try \"Check again\" later.":manual?"Still not parsed. Request a parse if you haven't yet.":"");
+    };
+    preq.onclick=async()=>{preq.disabled=true;preq.textContent="Requesting…";
+      try{await requestParse(mid);preq.textContent="Parse requested ✓";checks=0;setSt("Parse requested. This page checks again every 30 s.");pollT=setTimeout(()=>recheck(false),30000)}
+      catch(e){preq.disabled=false;preq.textContent="Request parse";setSt(e.message)}};
+    pchk.onclick=()=>recheck(true);
+    if(lsGet("dc_parse:"+mid)){preq.disabled=true;preq.textContent="Parse requested ✓";pollT=setTimeout(()=>recheck(false),30000);setSt("Parse requested recently. Checking again every 30 s.")}
+  }
 }
 function renderReview(a){
   const r=a.review||{};
