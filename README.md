@@ -4,6 +4,18 @@ AI reviews of recent public Dota 2 matches. Live at **https://dota-coach.fizzzo4
 
 Paste a Dota friend ID (Steam32), a Steam64 ID, a Steam profile link (`/profiles/…` or `/id/vanity`), or an OpenDota / Dotabuff / STRATZ player link. Pick one of your 20 latest matches from the last 14 days and get a coach-style review: a grade, 3-5 prioritised fixes with timestamps and numbers, what went well, and one focus for your next game. Every player and match has a shareable URL (`/p/<account>` and `/p/<account>/m/<match>`).
 
+## What you get (v2, 2026-11-05)
+
+- **Player dashboard** (`/p/<account>`): win rate, K/D/A, GPM/XPM, a benchmark score (0-100, how GPM, XPM, last hits, hero damage and deaths rank against OpenDota's `/benchmarks` for that hero), form strip, a "form" chart of the last 20 games with a 5-game average, win rate by game length and solo vs party, hero pool with win rate and per-hero benchmark score, lane win rates (parsed games).
+- **Patterns in your games**: plain statistics over the last 60 normal/ranked games (deaths in wins vs losses, tilt after losses, session fatigue, long vs short games, best/worst hero, hero pool spread, weakest/strongest benchmark).
+- **"Your focus for next game"** card: the latest AI review's focus, or the top pattern.
+- **Coach history**: all AI reviews of the player, with the mistake categories that keep coming back.
+- **Match deep dive** (`/p/<account>/m/<match>`, tabs, `#laning` etc. are linkable): benchmark percentiles, instant rule-of-thumb "quick check" (top 3 problems, no AI), laning at 10:00 vs lane opponents + last-hit curve, net-worth vs enemy in your role, team gold/XP advantage with your deaths marked, gold sources, item timeline + popular items on the hero, every death in context (pick-off vs teamfight, gold lost, team lead), teamfight table, ward map, runes, scoreboard.
+- **AI review** now tags each fix with a category and, when earlier reviews exist, comments on progress (`previous_reviews` are read from D1, not from the upload).
+- Remembers the last 6 profiles locally; Web Share on mobile; bulk "request parse" for up to 5 unparsed recent games.
+
+All dashboard and deep-dive numbers are computed in the visitor's browser from OpenDota, so they cost the Worker nothing and need no AI.
+
 ## Architecture
 
 ```
@@ -11,6 +23,7 @@ Browser (single page, src/ui.html)
   ├─ OpenDota API (directly, with the visitor's own IP and quota): profile, recent matches, match, parse request, item popularity
   └─ Worker dota-coach (src/worker.js), Cloudflare Free plan
        ├─ D1 "dota-coach": analyses (cached reviews), counters (budgets and rate limits), cache (Steam vanity lookups)
+       ├─ GET /api/reviews/<account>: the player's finished reviews (read-only, no AI) for the coach history
        ├─ Workers AI: @cf/openai/gpt-oss-120b
        ├─ Turnstile widget "dota-coach" (managed) → 12 h signed session cookie
        └─ Rate Limiting bindings RL (60/min/IP) and RL_HEAVY (10/min/IP)
@@ -124,6 +137,7 @@ npm install                       # esbuild (+ better-sqlite3 for the local test
 python3 scripts/gen_constants.py  # optional: refresh heroes/items/abilities after a patch
 node scripts/build.mjs            # → dist/worker.js
 node scripts/localtest.mjs        # local smoke test with SQLite D1 shim + mock AI
+node scripts/devserver.mjs 8787   # full local site on http://localhost:8787 (SQLite D1, mock AI, no Turnstile)
 node scripts/deploy.mjs           # → deploy/step_worker.js (no secrets inside)
 ```
 
@@ -142,6 +156,7 @@ The D1 schema is in `src/schema.sql`. Database `dota-coach` has id `a8c5770b-243
 - **No background auto-review from the Worker.** It needs the page to be open, or the local `watch.mjs`.
 - **Parse waits happen in the open tab.** If the visitor closes it, the parse request still goes to OpenDota, and the button is unlocked the next time the match page is opened after parsing finished. Replays OpenDota can't parse (e.g. expired replays) can't be reviewed.
 - **Patch-sensitive constants.** Hero, item and ability constants are baked in, so rerun `gen_constants.py` after a big patch. The model's general Dota knowledge may lag the current patch. Ability and item advice is prompted to stick to the hero's real abilities, but it can still be off.
-- **No timing benchmarks.** Item benchmarks are popularity only; there's no "typical timing in your bracket" dataset.
+- **No timing benchmarks.** Item benchmarks are popularity only; there's no "typical timing in your bracket" dataset. The quick check's thresholds (last hits at 10, first big item, wards per 10 min) are rules of thumb by role, not bracket data.
+- **Fonts** come from Google Fonts (CSP allows fonts.googleapis.com / fonts.gstatic.com).
 - **Approximate burst limits.** The Rate Limiting binding is approximate and per location; the D1 counter backs it up. Rotating-IP attackers are still bounded by Turnstile, the per-session, per-player and global caps.
 - **CPU.** The Free plan has a 10 ms CPU limit per request. Sanitize plus fact building measured about 2-7 ms locally for a parsed match.

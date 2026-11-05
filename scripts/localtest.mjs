@@ -61,3 +61,7 @@ console.log("same player, new IP:", codes.join(" "), (await post({ account_id: a
 const c2 = [];
 for (let i = 0; i < 10; i++) { const mm = JSON.parse(JSON.stringify(m1)); mm.match_id = 300 + i; const other = 1000 + i; mm.players.find((p) => p.account_id === aid).account_id = other; const r = await post({ account_id: other, match_id: 300 + i, match: mm }, { ip: "8.8.8.8" }); c2.push(r[0]); if (r[0] !== 200) console.log("  ->", r[1].error); }
 console.log("many players, one IP:", c2.join(" "), "aiCalls", aiCalls);
+// coach history + progress tracking
+const rv = await call(`/api/reviews/${aid}`); console.log("reviews", rv[0], rv[1].reviews.length, Object.keys(rv[1].reviews[0] || {}).join(","));
+const r7 = (await call(`/api/analysis/7/${aid}`))[1].analysis; console.log("previous_reviews in facts of a later review:", Array.isArray(r7 && r7.facts && r7.facts.previous_reviews), r7 && r7.facts && JSON.stringify(r7.facts.previous_reviews || []).slice(0, 160));
+console.log("reviews bad id", (await call(`/api/reviews/0`))[0], "category kept:", JSON.stringify(rv[1].reviews[0] && rv[1].reviews[0].improve));

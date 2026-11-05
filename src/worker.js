@@ -1,5 +1,5 @@
 // Dota Coach: AI match reviews from public OpenDota data, on Cloudflare Workers + D1 + Workers AI.
-import { buildFacts } from "./facts.js";
+import { buildFacts, heroName } from "./facts.js";
 import { SYSTEM_PROMPT, userPrompt } from "./prompt.js";
 import { trimMatch } from "./trim.js";
 import HTML from "./ui.html";
@@ -145,6 +145,8 @@ async function runAI(env, facts) {
   if (typeof text !== "string") text = JSON.stringify(text || "");
   return { review: parseReview(text), inTok, outTok, neurons };
 }
+// Fixed topic list for "improve" points, so recurring mistakes can be counted across a player's reviews.
+const CATEGORIES = ["laning", "farming", "deaths", "positioning", "vision", "itemization", "teamfights", "map_movement", "objectives", "skills"];
 function parseReview(text) {
   const s = text.indexOf("{"), e = text.lastIndexOf("}");
   const clip = (x, n) => (typeof x === "string" ? x.slice(0, n) : "");
@@ -153,8 +155,9 @@ function parseReview(text) {
     return {
       headline: clip(r.headline, 240), grade: /^[A-F][+-]?$/.test(r.grade) ? r.grade : "", summary: clip(r.summary, 1200),
       went_well: (Array.isArray(r.went_well) ? r.went_well : []).slice(0, 4).map((x) => clip(x, 400)),
-      improve: (Array.isArray(r.improve) ? r.improve : []).slice(0, 5).map((x) => ({ title: clip(x.title, 160), when: clip(x.when, 80), evidence: clip(x.evidence, 600), advice: clip(x.advice, 800) })),
-      next_game_focus: clip(r.next_game_focus, 400),
+      improve: (Array.isArray(r.improve) ? r.improve : []).slice(0, 5).map((x) => ({ title: clip(x.title, 160), when: clip(x.when, 80), evidence: clip(x.evidence, 600), advice: clip(x.advice, 800),
+        category: CATEGORIES.includes(x.category) ? x.category : undefined })),
+      next_game_focus: clip(r.next_game_focus, 400), progress: clip(r.progress, 400) || undefined,
     };
   } catch { return { headline: "Review", summary: text.slice(0, 4000), went_well: [], improve: [], next_game_focus: "" }; }
 }
@@ -273,6 +276,8 @@ async function apiAnalyze(env, req, ipH) {
   let facts, ai;
   try {
     facts = buildFacts(match, aid, sanitizePopularity(body.popularity));
+    const prev = await previousReviews(env, aid, mid, Number(match.start_time));
+    if (prev.length) facts.previous_reviews = prev;
     ai = await runAI(env, facts);
   } catch (e) {
     await env.DB.prepare("UPDATE analyses SET status='failed', error=?3, updated_at=?4 WHERE match_id=?1 AND account_id=?2").bind(mid, aid, String(e.message || e).slice(0, 300), now()).run();
@@ -290,6 +295,30 @@ async function apiStatuses(env, aid, url) {
   return json({ statuses: out, budget_exhausted: (await budgetState(env)).exhausted });
 }
 
+// The player's last few reviews (from our own D1, not from the upload), so the coach can comment on progress.
+async function previousReviews(env, aid, mid, st) {
+  const rows = (await env.DB.prepare("SELECT hero_id, start_time, review FROM analyses WHERE account_id=?1 AND match_id<>?2 AND status='done' AND start_time < ?3 ORDER BY start_time DESC LIMIT 4").bind(aid, mid, st).all()).results;
+  const out = [];
+  for (const r of rows) {
+    let v = null; try { v = JSON.parse(r.review); } catch {}
+    if (!v) continue;
+    out.push({ days_before_this_game: Math.round((st - r.start_time) / 8640) / 10, hero: heroName(r.hero_id), grade: v.grade || undefined,
+      focus_given: String(v.next_game_focus || "").slice(0, 200), issues: (v.improve || []).slice(0, 3).map((x) => x.category || String(x.title || "").slice(0, 80)) });
+  }
+  return out;
+}
+// All finished reviews of one player (read-only, no AI): powers the "coach history" and recurring-mistakes view.
+async function apiReviews(env, aid) {
+  const rows = (await env.DB.prepare("SELECT match_id, hero_id, start_time, status, review, updated_at FROM analyses WHERE account_id=?1 AND status IN ('done','basic') ORDER BY start_time DESC LIMIT 40").bind(aid).all()).results;
+  const reviews = [];
+  for (const r of rows) {
+    let v = null; try { v = JSON.parse(r.review); } catch {}
+    if (!v) continue;
+    reviews.push({ match_id: r.match_id, hero_id: r.hero_id, start_time: r.start_time, grade: v.grade || null, headline: v.headline || "",
+      next_game_focus: v.next_game_focus || "", improve: (v.improve || []).map((x) => ({ title: x.title, category: x.category || null })) });
+  }
+  return json({ reviews }, 200, { "cache-control": "private, max-age=30" });
+}
 async function apiSession(env, req, ipH) {
   if (!turnstileOn(env)) return json({ ok: true, disabled: true });
   const body = await req.json().catch(() => ({}));
@@ -340,7 +369,7 @@ async function apiAdmin(env, req, url) {
 
 const SEC_HEADERS = {
   "content-type": "text/html; charset=utf-8",
-  "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' data: https://cdn.cloudflare.steamstatic.com https://avatars.steamstatic.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.opendota.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' data: https://cdn.cloudflare.steamstatic.com https://avatars.steamstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://api.opendota.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff", "referrer-policy": "strict-origin-when-cross-origin", "cache-control": "public, max-age=60",
 };
 
@@ -378,6 +407,10 @@ async function handle(req, env, ctx) {
   if ((m = /^\/api\/statuses\/(\d{1,10})$/.exec(p)) && req.method === "GET") {
     const aid = validId(m[1]); if (!aid) throw new HttpError(400, "Invalid account ID.");
     return apiStatuses(env, aid, url);
+  }
+  if ((m = /^\/api\/reviews\/(\d{1,10})$/.exec(p)) && req.method === "GET") {
+    const aid = validId(m[1]); if (!aid) throw new HttpError(400, "Invalid account ID.");
+    return apiReviews(env, aid);
   }
   if ((m = /^\/api\/analysis\/(\d{1,12})\/(\d{1,10})$/.exec(p)) && req.method === "GET") {
     const mid = validMatch(m[1]), aid = validId(m[2]);
