@@ -28,7 +28,11 @@ console.log("resolve bare name", await call("/api/resolve?q=Fizzzo"));
 let t0 = Date.now(); const [s2, a] = await post({ account_id: aid, match_id: m1.match_id, match: m1, popularity: pop });
 console.log("analyze", s2, a.analysis && a.analysis.status, a.cached, Date.now() - t0, "ms aiCalls", aiCalls, a.error);
 const { buildFacts } = await import("../src/facts.js");
-console.log("facts identical to unsanitized:", JSON.stringify(buildFacts(JSON.parse(fs.readFileSync("sample/m1.json", "utf8")), aid, pop)) === JSON.stringify(a.analysis.facts));
+const built = buildFacts(JSON.parse(fs.readFileSync("sample/m1.json", "utf8")), aid, pop);
+const stored = { ...(a.analysis.facts || {}) };
+const ctx = stored.current_patch_context;
+delete stored.current_patch_context; delete stored.previous_reviews;
+console.log("facts identical to unsanitized:", JSON.stringify(built) === JSON.stringify(stored), "patch_context", ctx && ctx.availability);
 console.log("again", (await post({ account_id: aid, match_id: m1.match_id }))[1].cached, "aiCalls", aiCalls);
 console.log("unparsed no allow", await post({ account_id: aid, match_id: m0.match_id, match: m0 }));
 // ---- parse gate: none of these may reach the AI or touch any quota ----
@@ -126,4 +130,16 @@ if (fs.existsSync(realPath)) {
   const rf = buildFacts(real, 88367668, null);
   console.log("real qop kda", rf.stats.kda, "tf", rf.teamfights, "obs", rf.vision && rf.vision.observers_placed, "findings", (rf.verified_findings || []).length);
   console.log("real qop presence", rf.teamfights && rf.teamfights.you_participated + "/" + rf.teamfights.total, "kill part", rf.stats.teamfight_participation_pct);
+}
+for (const mid of [9077774232, 9076510102, 9074992054]) {
+  const pth = `/workspace/dota-replay/out/${mid}-opendota.json`;
+  if (!fs.existsSync(pth)) { console.log("skip facts", mid, "no cached OpenDota"); continue; }
+  const rf = buildFacts(JSON.parse(fs.readFileSync(pth, "utf8")), 88367668, null);
+  console.log("facts", mid, rf && rf.stats && rf.stats.kda, "dead", rf && rf.stats && rf.stats.time_dead,
+    "tf", rf && rf.teamfights && (rf.teamfights.you_participated + "/" + rf.teamfights.total),
+    "dmg", rf && rf.damage_split && rf.damage_split.to_heroes,
+    "swings", rf && (rf.throw_moments || []).length,
+    "meta_ready_fields", !!(rf && rf.laning),
+    "findings", rf && (rf.verified_findings || []).length);
+  if (rf && rf.verified_findings) for (const line of rf.verified_findings) console.log("  -", line);
 }

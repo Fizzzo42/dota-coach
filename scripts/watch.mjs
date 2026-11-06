@@ -38,7 +38,7 @@ async function once() {
       od(`/heroes/${me.hero_id}/matchups`).catch(() => null),
       od("/constants/patch").catch(() => null),
     ]);
-    const want = new Set([me.hero_id, ...laneOpp.map((p) => p.hero_id)].filter(Boolean));
+    const want = new Set(match.players.map((p) => p && p.hero_id).filter(Boolean));
     const hero_stats = Array.isArray(stats) ? stats.filter((h) => want.has(h.id)).map((h) => ({ id: h.id, "7_pick": h["7_pick"] | 0, "7_win": h["7_win"] | 0, "8_pick": h["8_pick"] | 0, "8_win": h["8_win"] | 0 })) : [];
     const enemyIds = new Set(enemies.map((p) => p.hero_id));
     const matchups = Array.isArray(mus) ? mus.filter((m) => enemyIds.has(m.hero_id)).map((m) => ({ hero_id: m.hero_id, games_played: m.games_played | 0, wins: m.wins | 0 })) : [];

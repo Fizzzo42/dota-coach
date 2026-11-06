@@ -102,6 +102,85 @@ function countPowerRunes(p) {
   return n;
 }
 
+const PERM_BUFF = { 1: "Moon Shard", 2: "Aghanim's Scepter", 12: "Aghanim's Shard" };
+
+function classifyDamageKey(key) {
+  if (typeof key !== "string") return { kind: "other" };
+  if (key.startsWith("npc_dota_hero_") || key.startsWith("illusion_npc_dota_hero_")) {
+    return { kind: "heroes", heroKey: key.replace(/^illusion_/, "").replace(/^npc_dota_hero_/, "") };
+  }
+  if (/tower|melee_rax|range_rax|_fort/.test(key)) return { kind: "buildings" };
+  if (/roshan/.test(key)) return { kind: "roshan" };
+  if (/miniboss|tormentor/.test(key)) return { kind: "tormentor" };
+  if (/observer|sentry|ward/.test(key)) return { kind: "wards" };
+  if (/courier/.test(key)) return { kind: "courier" };
+  if (/neutral/.test(key)) return { kind: "neutrals" };
+  if (/creep|siege|flagbearer/.test(key)) return { kind: "creeps" };
+  return { kind: "other" };
+}
+
+export function damageBreakdown(dmg) {
+  const totals = { heroes: 0, buildings: 0, creeps: 0, neutrals: 0, roshan: 0, tormentor: 0, wards: 0, other: 0 };
+  const byHero = {};
+  for (const [k, v] of Object.entries(dmg || {})) {
+    const n = Number(v) || 0;
+    const c = classifyDamageKey(k);
+    totals[c.kind] = (totals[c.kind] || 0) + n;
+    if (c.heroKey) byHero[c.heroKey] = (byHero[c.heroKey] || 0) + n;
+  }
+  return { totals, byHero };
+}
+
+export function goldSwings(signedAdv, deaths, windowMin = 2) {
+  if (!Array.isArray(signedAdv) || signedAdv.length <= windowMin) return [];
+  const swings = [];
+  for (let i = windowMin; i < signedAdv.length; i++) {
+    const delta = signedAdv[i] - signedAdv[i - windowMin];
+    if (delta > -2500) continue;
+    const a = i - windowMin, b = i;
+    const t0 = a * 60, t1 = b * 60;
+    const died = (deaths || []).filter((d) => d.time >= t0 - 15 && d.time <= t1 + 15);
+    swings.push({ a, b, gold_change: delta, died });
+  }
+  swings.sort((x, y) => x.gold_change - y.gold_change);
+  const out = [];
+  for (const s of swings) {
+    if (out.some((o) => !(s.b <= o.a || s.a >= o.b))) continue;
+    out.push(s);
+    if (out.length >= 3) break;
+  }
+  return out.map((s) => ({
+    from: mmss(s.a * 60), to: mmss(s.b * 60), gold_change: s.gold_change,
+    you_died: s.died.length > 0, death_times: s.died.map((d) => mmss(d.time)),
+  }));
+}
+
+function wasDeadAt(deaths, t) {
+  return (deaths || []).some((d) => {
+    const start = Number(d.time) || 0;
+    const deadFor = Number(d.time_dead) || 45;
+    return t >= start && t <= start + deadFor;
+  });
+}
+
+function lifetimes(log, leftLog, selfHeroKey) {
+  const left = {};
+  const dewarded = [];
+  const selfUnit = selfHeroKey ? "npc_dota_hero_" + selfHeroKey : "";
+  for (const l of leftLog || []) {
+    if (l && l.ehandle != null) left[l.ehandle] = l;
+  }
+  const lives = [];
+  for (const o of log || []) {
+    if (!o || o.ehandle == null || left[o.ehandle] == null) continue;
+    const lv = left[o.ehandle];
+    lives.push((Number(lv.time) || 0) - (Number(o.time) || 0));
+    const atk = typeof lv.attackername === "string" ? lv.attackername : "";
+    if (atk.startsWith("npc_dota_hero_") && atk !== selfUnit) dewarded.push({ time: mmss(lv.time), by: unitName(atk) });
+  }
+  return { lives, dewarded };
+}
+
 export function buildFacts(match, accountId, popularity) {
   const players = Array.isArray(match.players) ? match.players : [];
   const me = players.find((p) => Number(p.account_id) === Number(accountId));
@@ -140,6 +219,8 @@ export function buildFacts(match, accountId, popularity) {
       stun_seconds: me.stuns != null ? r1(me.stuns) : undefined,
       teamfight_participation_pct: me.teamfight_participation != null ? pct(me.teamfight_participation) : undefined,
       time_dead: me.life_state_dead != null ? mmss(me.life_state_dead) : undefined,
+      time_dead_seconds: me.life_state_dead != null ? me.life_state_dead : undefined,
+      time_dead_pct: me.life_state_dead != null && dur ? Math.round((me.life_state_dead / dur) * 100) : undefined,
       apm: me.actions_per_min || undefined,
       courier_kills: me.courier_kills || undefined, roshan_kills: me.roshan_kills || undefined,
       creep_stacks: me.camps_stacked != null ? me.camps_stacked : undefined,
@@ -242,20 +323,23 @@ export function buildFacts(match, accountId, popularity) {
     }
     // vision (always include counts so the model cannot invent a ward number)
     {
-      const obsLife = [];
-      const left = {}; for (const l of me.obs_left_log || []) left[l.ehandle] = l.time;
-      for (const o of me.obs_log || []) if (left[o.ehandle] != null) obsLife.push(left[o.ehandle] - o.time);
+      const obs = lifetimes(me.obs_log, me.obs_left_log, h.k);
+      const sen = lifetimes(me.sen_log, me.sen_left_log, h.k);
       const detailed = pos >= 4 || (me.obs_placed || 0) + (me.sen_placed || 0) > 3;
+      const smokesUsed = (me.item_uses && me.item_uses.smoke_of_deceit) || 0;
+      const smokesBought = (me.purchase_log || []).filter((it) => it.key === "smoke_of_deceit").length;
       F.vision = {
         observers_placed: me.obs_placed || 0, sentries_placed: me.sen_placed || 0, observers_bought: wardsBought.observer, sentries_bought: wardsBought.sentry,
+        enemy_observers_dewarded: me.observer_kills || 0, enemy_sentries_dewarded: me.sentry_kills || 0,
+        smokes_used: smokesUsed, smokes_bought: smokesBought || undefined,
       };
+      if (obs.lives.length) F.vision.avg_observer_lifetime = mmss(obs.lives.reduce((a, b) => a + b, 0) / obs.lives.length) + " (max 6:00)";
+      if (sen.lives.length) F.vision.avg_sentry_lifetime = mmss(sen.lives.reduce((a, b) => a + b, 0) / sen.lives.length) + " (max 7:00)";
+      if (obs.dewarded.length) F.vision.your_observers_dewarded = obs.dewarded.slice(0, 6);
       if (detailed) {
         Object.assign(F.vision, {
-          enemy_observers_dewarded: me.observer_kills, enemy_sentries_dewarded: me.sentry_kills,
           first_observer: me.obs_log && me.obs_log[0] ? mmss(me.obs_log[0].time) : "none",
-          avg_observer_lifetime: obsLife.length ? mmss(obsLife.reduce((a, b) => a + b, 0) / obsLife.length) + " (max 6:00)" : undefined,
           observers_by_10min_window: windowCount((me.obs_log || []).map((o) => o.time), dur),
-          smokes_used: (me.item_uses && me.item_uses.smoke_of_deceit) || 0,
           team_observers_placed: allies.reduce((s, p) => s + (p.obs_placed || 0), 0),
           enemy_team_observers_placed: enemies.reduce((s, p) => s + (p.obs_placed || 0), 0),
         });
@@ -325,6 +409,105 @@ export function buildFacts(match, accountId, popularity) {
       const kb = {}; for (const [k, v] of Object.entries(me.killed_by)) { const n = unitName(k); kb[n] = (kb[n] || 0) + v; }
       F.killed_by = kb;
     }
+    const deathGold = (me.deaths_log || []).reduce((s, d) => s + (Number(d.gold_lost) || 0), 0);
+    if (deathGold) F.stats.gold_lost_to_deaths = deathGold;
+    const db = damageBreakdown(me.damage);
+    const topHit = Object.entries(db.byHero).sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([k, v]) => ({ hero: heroByKey[k] || k.replace(/_/g, " "), damage: v }));
+    F.damage_split = {
+      to_heroes: me.hero_damage != null ? me.hero_damage : db.totals.heroes,
+      to_heroes_including_illusions: db.totals.heroes || undefined,
+      to_buildings: me.tower_damage != null ? me.tower_damage : db.totals.buildings,
+      to_creeps: db.totals.creeps || undefined,
+      to_neutrals: db.totals.neutrals || undefined,
+      to_roshan: db.totals.roshan || undefined,
+      to_tormentor: db.totals.tormentor || undefined,
+      top_heroes_hit: topHit.length ? topHit : undefined,
+    };
+    const coreDmg = { cores: 0, supports: 0 };
+    for (const e of enemies) {
+      const key = (HEROES[e.hero_id] || {}).k;
+      if (!key) continue;
+      const d = db.byHero[key] || 0;
+      if (estimatePos(e, enemies) <= 3) coreDmg.cores += d; else coreDmg.supports += d;
+    }
+    if (coreDmg.cores || coreDmg.supports) {
+      F.damage_split.vs_enemy_cores = coreDmg.cores;
+      F.damage_split.vs_enemy_supports = coreDmg.supports;
+    }
+    if (me.max_hero_hit && me.max_hero_hit.value) {
+      const inf = safeKey(me.max_hero_hit.inflictor);
+      F.biggest_single_hit = {
+        damage: me.max_hero_hit.value,
+        target: unitName(me.max_hero_hit.key),
+        with: inf ? (ABILITY_KEYS[inf] || itemName(inf) || inf) : undefined,
+        time: me.max_hero_hit.time != null ? mmss(me.max_hero_hit.time) : undefined,
+      };
+    }
+    if (Array.isArray(match.radiant_gold_adv) && match.radiant_gold_adv.length) {
+      const signed = match.radiant_gold_adv.map((x) => tsign * x);
+      const swings = goldSwings(signed, me.deaths_log || []);
+      if (swings.length) F.throw_moments = swings;
+    }
+    const deathLog = me.deaths_log || [];
+    const rosh = [], towers = [], tormentors = [];
+    for (const o of match.objectives || []) {
+      if (o.type === "CHAT_MESSAGE_ROSHAN_KILL") {
+        const ours = o.team === (rad ? 2 : 3);
+        rosh.push({ time: mmss(o.time), yours: ours, you_alive: !wasDeadAt(deathLog, o.time) });
+      } else if (o.type === "CHAT_MESSAGE_MINIBOSS_KILL") {
+        const killer = players.find((p) => p && p.player_slot === o.player_slot);
+        const ours = killer ? isRad(killer) === rad : o.team === (rad ? 2 : 3);
+        tormentors.push({ time: mmss(o.time), yours: ours, you_alive: !wasDeadAt(deathLog, o.time), you_got_last_hit: o.player_slot === me.player_slot });
+      } else if (o.type === "building_kill") {
+        const b = BUILDING(o.key);
+        if (!b || !/T[123]|rax|Ancient/.test(b)) continue;
+        const enemyB = rad ? /Dire/.test(b) : /Radiant/.test(b);
+        if (enemyB) towers.push({ time: mmss(o.time), name: b, you_alive: !wasDeadAt(deathLog, o.time) });
+      }
+    }
+    const summarize = (arr, label) => {
+      if (!arr.length) return undefined;
+      const mine = arr.filter((x) => x.yours !== false);
+      const list = label === "tower" ? arr : arr.filter((x) => x.yours);
+      if (label === "tower") {
+        const alive = arr.filter((x) => x.you_alive).length;
+        return { team_took: arr.length, you_alive_for: alive };
+      }
+      const alive = list.filter((x) => x.you_alive).length;
+      return { team_took: list.length, enemy_took: arr.length - list.length, you_alive_for: alive, events: arr.slice(0, 8) };
+    };
+    const objYou = {};
+    const rs = summarize(rosh, "rosh"); if (rs) objYou.roshan = rs;
+    const ts = summarize(towers, "tower"); if (ts) objYou.enemy_buildings = ts;
+    const ms = summarize(tormentors, "rosh"); if (ms) objYou.tormentors = ms;
+    if (Object.keys(objYou).length) F.objective_participation = objYou;
+    if (Array.isArray(me.neutral_item_history) && me.neutral_item_history.length) {
+      const neus = [];
+      for (const n of me.neutral_item_history.slice(0, 8)) {
+        const item = safeKey(n.item_neutral);
+        const enh = safeKey(n.item_neutral_enhancement);
+        if (!item && !enh) continue;
+        neus.push(`${mmss(n.time)} ${[item && itemName(item), enh && itemName(enh)].filter(Boolean).join(" + ")}`);
+      }
+      if (neus.length) F.neutral_items = neus;
+    }
+    if (Array.isArray(me.permanent_buffs) && me.permanent_buffs.length) {
+      const buffs = me.permanent_buffs.map((b) => PERM_BUFF[b.permanent_buff] || null).filter(Boolean);
+      if (buffs.length) F.permanent_buffs = buffs;
+    }
+    if (me.ability_targets && typeof me.ability_targets === "object") {
+      const rows = [];
+      for (const [ab, targets] of Object.entries(me.ability_targets)) {
+        const sk = safeKey(ab);
+        if (!sk || !targets || typeof targets !== "object") continue;
+        const top = Object.entries(targets).sort((a, b) => (b[1] || 0) - (a[1] || 0)).slice(0, 3)
+          .map(([k, v]) => `${unitName(k)} ×${v}`);
+        if (top.length) rows.push(`${ABILITY_KEYS[sk] || sk}: ${top.join(", ")}`);
+      }
+      if (rows.length) F.ability_targets = rows.slice(0, 6);
+    }
+    if ((me.camps_stacked || 0) > 0) F.stats.creep_stacks = me.camps_stacked;
   }
   // skill build (works on unparsed too)
   if (Array.isArray(me.ability_upgrades_arr)) {
@@ -334,6 +517,24 @@ export function buildFacts(match, accountId, popularity) {
   if (popularity) {
     const top = (obj, n) => Object.entries(obj || {}).sort((a, b) => b[1] - a[1]).map(([id]) => itemById(Number(id))).filter((k) => k && !IGNORE_ITEMS.has(k)).slice(0, n).map(itemName);
     F.popular_items_on_this_hero = { early: top(popularity.early_game_items, 6), mid: top(popularity.mid_game_items, 8), late: top(popularity.late_game_items, 8) };
+    const bought = new Set((me.purchase_log || []).map((it) => safeKey(it.key)).filter(Boolean));
+    const corePop = [...new Set([...(F.popular_items_on_this_hero.mid || []), ...(F.popular_items_on_this_hero.late || [])])];
+    const matched = corePop.filter((n) => {
+      // popular list is display names; map back via firstBuy keys
+      return [...bought].some((k) => itemName(k) === n);
+    });
+    const skipped = corePop.filter((n) => !matched.includes(n)).slice(0, 6);
+    const withTime = [];
+    for (const it of me.purchase_log || []) {
+      const k = safeKey(it.key); if (!k) continue;
+      const n = itemName(k);
+      if (matched.includes(n) && !withTime.some((x) => x.startsWith(n + " "))) withTime.push(`${n} at ${mmss(it.time)}`);
+    }
+    F.item_vs_popular = {
+      note: "Compared with OpenDota popular mid/late items on this hero (not bracket timing benchmarks; those do not exist in the free API).",
+      popular_core_you_bought: withTime.slice(0, 8),
+      popular_core_you_skipped: skipped,
+    };
   }
 
   const findings = [];
@@ -347,6 +548,41 @@ export function buildFacts(match, accountId, popularity) {
   }
   if (F.vision) {
     findings.push(`You placed ${F.vision.observers_placed || 0} observer${(F.vision.observers_placed||0)===1?"":"s"} and ${F.vision.sentries_placed || 0} sentr${(F.vision.sentries_placed||0)===1?"y":"ies"} (bought ${F.vision.observers_bought || 0} observer${(F.vision.observers_bought||0)===1?"":"s"} and ${F.vision.sentries_bought || 0} sentr${(F.vision.sentries_bought||0)===1?"y":"ies"}).`);
+    if ((F.vision.smokes_used || 0) || (F.vision.smokes_bought || 0)) findings.push(`Smoke: you used ${F.vision.smokes_used || 0} and bought ${F.vision.smokes_bought || 0}.`);
+    if (F.vision.avg_observer_lifetime) findings.push(`Your observers lasted ${F.vision.avg_observer_lifetime} on average.`);
+    if ((F.vision.your_observers_dewarded || []).length) findings.push(`${F.vision.your_observers_dewarded.length} of your observers were dewarded by a hero.`);
+    if ((F.vision.enemy_observers_dewarded || 0) > 0) findings.push(`You dewarded ${F.vision.enemy_observers_dewarded} enemy observer${F.vision.enemy_observers_dewarded===1?"":"s"}.`);
+  }
+  if (F.stats.time_dead) {
+    findings.push(`You were dead for ${F.stats.time_dead}${F.stats.time_dead_pct!=null?` (${F.stats.time_dead_pct}% of the game)`:""}${F.stats.gold_lost_to_deaths?` and lost ${F.stats.gold_lost_to_deaths} gold to deaths`:""}.`);
+  } else if (F.stats.gold_lost_to_deaths) {
+    findings.push(`You lost ${F.stats.gold_lost_to_deaths} gold to deaths.`);
+  }
+  if (F.laning && F.laning.lane_efficiency_pct != null) {
+    findings.push(`Your lane efficiency at 10:00 was ${F.laning.lane_efficiency_pct}%${F.laning.verdict ? ` (${F.laning.verdict})` : ""}.`);
+  }
+  if (F.damage_split) {
+    const ds = F.damage_split;
+    findings.push(`Damage split: ${ds.to_heroes} to heroes, ${ds.to_buildings} to buildings${ds.to_roshan ? `, ${ds.to_roshan} to Roshan` : ""}${ds.to_creeps ? `, ${ds.to_creeps} to lane creeps` : ""}.`);
+    if (ds.top_heroes_hit && ds.top_heroes_hit.length) {
+      findings.push("You dealt the most hero damage (including their illusions) to " + ds.top_heroes_hit.slice(0, 3).map((h) => `${h.hero} (${h.damage})`).join(", ") + ".");
+    }
+    if (ds.vs_enemy_cores != null && ds.vs_enemy_supports != null && (ds.vs_enemy_cores + ds.vs_enemy_supports) > 0) {
+      findings.push(`Of that hero damage (including illusions), ${ds.vs_enemy_cores} hit their cores (pos 1–3) and ${ds.vs_enemy_supports} hit their supports.`);
+    }
+  }
+  if (F.biggest_single_hit) {
+    findings.push(`Your biggest single hit was ${F.biggest_single_hit.damage} on ${F.biggest_single_hit.target}${F.biggest_single_hit.with ? ` with ${F.biggest_single_hit.with}` : ""}${F.biggest_single_hit.time ? ` at ${F.biggest_single_hit.time}` : ""}.`);
+  }
+  if (F.objective_participation) {
+    const op = F.objective_participation;
+    if (op.roshan) findings.push(`Roshan: your team took ${op.roshan.team_took}, the enemy took ${op.roshan.enemy_took}; you were alive for ${op.roshan.you_alive_for} of your team's Roshan kills.`);
+    if (op.enemy_buildings) findings.push(`You were alive for ${op.enemy_buildings.you_alive_for} of ${op.enemy_buildings.team_took} enemy tier-1+ buildings your team destroyed.`);
+    if (op.tormentors) findings.push(`Tormentor: your team took ${op.tormentors.team_took}, the enemy took ${op.tormentors.enemy_took}; you were alive for ${op.tormentors.you_alive_for} of your team's.`);
+  }
+  if (F.throw_moments && F.throw_moments.length) {
+    const t = F.throw_moments[0];
+    findings.push(`Biggest gold swing against your team: ${t.gold_change} from ${t.from} to ${t.to}${t.you_died ? ` (you died at ${(t.death_times || []).join(", ")})` : " (you did not die in that window)"}.`);
   }
   if ((me.gold || 0) >= 2000) findings.push(`You ended the game with ${me.gold} unspent gold.`);
   if (bp.length) findings.push(`At the end of the game your backpack held: ${bp.join(", ")}. OpenDota does not record whether those items sat in the backpack during earlier deaths.`);
@@ -369,6 +605,10 @@ export function buildFacts(match, accountId, popularity) {
       findings.push(`Power runes: you took ${myPower}, the enemy team took ${enemyPower}${laneOpp.length ? `, your lane opponent(s) took ${lanePower}` : ""}.`);
       if (laneOpp.length && lanePower >= myPower + 2) findings.push(`You lost the power-rune contest in your lane (${lanePower} for them, ${myPower} for you).`);
     }
+  }
+  if (F.item_vs_popular) {
+    if ((F.item_vs_popular.popular_core_you_bought || []).length) findings.push("Popular core items you bought: " + F.item_vs_popular.popular_core_you_bought.join(", ") + ".");
+    if ((F.item_vs_popular.popular_core_you_skipped || []).length) findings.push("Popular core items you did not buy: " + F.item_vs_popular.popular_core_you_skipped.join(", ") + ". OpenDota has no typical-timing dataset, only popularity.");
   }
   if (F.percentiles_vs_same_hero) {
     const bits = Object.entries(F.percentiles_vs_same_hero).slice(0, 8).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`);

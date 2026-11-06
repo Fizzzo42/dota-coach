@@ -259,7 +259,12 @@ footer{margin-top:40px;color:var(--mute);font-size:12.5px;line-height:1.7;border
   .vctrl input[type=range]{flex-basis:100%;order:5;height:36px}
 }
 
-/* this-patch card */
+/* replay highlights + this-patch card */
+.hlgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
+.hlgrid .hl{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.03)}
+.hlgrid .hl b{display:block;font:700 16px/1.25 var(--head);margin-bottom:3px}
+.hlgrid .hl span{font-size:12.5px;color:var(--ink2)}
+@media (max-width:640px){.hlgrid{grid-template-columns:1fr}}
 .mpatch .mw{font:700 22px/1.15 var(--head)}
 .mpatch .ml{display:flex;justify-content:space-between;gap:12px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line)}
 .mpatch .ml:last-child{border-bottom:0}
@@ -972,7 +977,7 @@ async function collectMeta(match,me){
     hid?od(`/heroes/${hid}/matchups`,{ttl:86400}).catch(()=>null):null,
     od("/constants/patch",{ttl:86400}).catch(()=>null),
   ]);
-  const want=new Set([hid,...laneOpp.map(p=>p.hero_id)].filter(Boolean));
+  const want=new Set([hid,...(match.players||[]).map(p=>p&&p.hero_id)].filter(Boolean));
   const hero_stats=Array.isArray(stats)?stats.filter(h=>want.has(h.id)).map(h=>({id:h.id,"7_pick":h["7_pick"]|0,"7_win":h["7_win"]|0,"8_pick":h["8_pick"]|0,"8_win":h["8_win"]|0})):[];
   const enemyIds=new Set(enemies.map(p=>p.hero_id));
   const matchups=Array.isArray(mus)?mus.filter(m=>enemyIds.has(m.hero_id)).map(m=>({hero_id:m.hero_id,games_played:m.games_played|0,wins:m.wins|0})):[];
@@ -1064,6 +1069,10 @@ function computeChecks(match,me,ctx){
   if(parsed&&core&&ctx.firstBig){const t=ctx.firstBig.time/60,lim={1:[16,22],2:[13,18],3:[16,22]}[pos]||[16,22];
     add({k:"item",n:"First big item",st:t<=lim[0]?"good":t<=lim[1]?"ok":"bad",sev:(t-lim[0])/3,val:mmss(ctx.firstBig.time),d:`${itemN(ctx.firstBig.key)} (${itemCost(ctx.firstBig.key)} gold) finished at ${mmss(ctx.firstBig.time)}. Rule of thumb: first core item by ${lim[0]}:00.`,fx:"Skip items that don't speed you up early, and keep farming until the item is done instead of fighting at half strength."});}
   if(parsed&&core&&ctx.deathsNoBB&&ctx.lost)add({k:"bb",n:"Late deaths without buyback",st:"bad",sev:2,val:ctx.deathsNoBB+"×",d:`You died ${ctx.deathsNoBB} times after 35:00 and didn't buy back.`,fx:"After 35 minutes keep buyback gold, especially as a core. Losing your core for 80+ seconds usually loses the game."});
+  if(parsed&&core&&me.lane_efficiency_pct!=null){const e=me.lane_efficiency_pct;
+    add({k:"leff",n:"Lane efficiency",st:e>=65?"good":e>=50?"ok":"bad",sev:(60-e)/12,val:e+"%",d:`You collected ${e}% of the maximum possible lane gold in the first 10 minutes.`,fx:"Stay closer to the wave, take safer last hits under tower when pressured, and don't leave lane without a reason."});}
+  if(parsed&&me.life_state_dead&&dur){const dp=Math.round(me.life_state_dead/dur*100);
+    add({k:"deadt",n:"Time spent dead",st:dp<=12?"good":dp<=20?"ok":"bad",sev:(dp-12)/6,val:mmss(me.life_state_dead),d:`You were dead for ${mmss(me.life_state_dead)} (${dp}% of the game)${ctx.goldLost?` and lost ${fmtK(ctx.goldLost)} gold to deaths`:""}.`,fx:"The cheapest MMR is not dying: show less on the enemy side of the map when heroes are missing."});}
   return C;
 }
 const TABS=[["coach","🧠 Coach"],["overview","📊 Overview"],["laning","⚔️ Laning"],["economy","💰 Economy"],["items","🛡️ Items"],["deaths","💀 Deaths & fights"],["vision","👁️ Vision"],["board","📋 Scoreboard"]];
@@ -1095,7 +1104,8 @@ async function matchView(aid,mid){
   const bbTimes=(me.buyback_log||[]).map(b=>b.time);
   const lateNoBB=deaths.filter(dd=>dd.time>2100&&!bbTimes.some(t=>t>=dd.time&&t<=dd.time+120)).length;
   const teamDmg=allies.reduce((s,p)=>s+(p.hero_damage||0),0)||1;
-  const ctx={pos,laneMates,laneOpp,laneDiff,early:deaths.filter(x=>x.time<600).length,tf:tfs.length?{total:tfs.length,part:tfInfo.filter(x=>x.inF).length}:null,firstObs:me.obs_log&&me.obs_log[0]?me.obs_log[0].time:null,firstBig,deathsNoBB:lateNoBB,lost:!win,dmgShare:Math.round((me.hero_damage||0)/teamDmg*100)};
+  const goldLost=(me.deaths_log||[]).reduce((s,d)=>s+(d.gold_lost||0),0);
+  const ctx={pos,laneMates,laneOpp,laneDiff,early:deaths.filter(x=>x.time<600).length,tf:tfs.length?{total:tfs.length,part:tfInfo.filter(x=>x.inF).length}:null,firstObs:me.obs_log&&me.obs_log[0]?me.obs_log[0].time:null,firstBig,deathsNoBB:lateNoBB,lost:!win,dmgShare:Math.round((me.hero_damage||0)/teamDmg*100),goldLost};
   const checks=computeChecks(match,me,ctx);
   const tab=(location.hash||"").slice(1)||"coach";
   const st=(v,l,tip)=>`<div class="kpi"${tip?` title="${esc(tip)}"`:""}><span class="${tip?"tip":""}">${l}</span><b style="font-size:20px">${v}</b></div>`;
@@ -1108,7 +1118,9 @@ async function matchView(aid,mid){
     ${st(me.xp_per_min,"XPM","Experience per minute: how fast you leveled")}
     ${st(`${me.last_hits}<span class="muted" style="font-size:14px">/${me.denies}</span>`,"LH / DN","Last hits and denies")}
     ${st(fmtK(me.hero_damage||0),"Hero damage","Damage you dealt to enemy heroes")}
-    ${st(fmtK(me.net_worth||0),"Net worth","Current gold value of your hero, items included")}</div>
+    ${st(fmtK(me.net_worth||0),"Net worth","Current gold value of your hero, items included")}
+    ${parsed&&me.life_state_dead?st(mmss(me.life_state_dead),"Time dead",`Time your hero spent dead (${Math.round(me.life_state_dead/dur*100)}% of the game)`):""}
+    ${parsed&&goldLost?st(fmtK(goldLost),"Gold lost","Gold lost from your deaths"):""}</div>
    <div class="items" style="margin-top:14px">${[0,1,2,3,4,5].map(i=>itemTile(itemKey(me["item_"+i]))).join("")}<span class="tiny muted" style="margin-left:10px">Backpack</span>${[0,1,2].map(i=>itemTile(itemKey(me["backpack_"+i]),"sm")).join("")}${me.item_neutral?`<span class="tiny muted" style="margin-left:8px">Neutral</span>${itemTile(itemKey(me.item_neutral),"sm")}`:""}</div></section>
   <nav class="tabs" id="tabs" role="tablist" aria-label="Match sections">${TABS.map(([k,n])=>`<button type="button" role="tab" id="tab-${k}" aria-controls="pane-${k}" aria-selected="${k===tab}" data-t="${k}" class="${k===tab?"on":""}">${n}</button>`).join("")}</nav>
   <div id="panes">
@@ -1117,6 +1129,7 @@ async function matchView(aid,mid){
      <section class="card"><h3 class="sec-t">⚡ Top things to fix now <span class="x muted">instant, no AI · rules of thumb for ${esc(POS[pos].split(" · ")[1])}</span></h3>${(()=>{const bad=checks.filter(c=>c.st!=="good").sort((a,b)=>(b.st==="bad")-(a.st==="bad")||b.sev-a.sev).slice(0,3);
        return bad.length?`${parsed?"":`<p class="small muted" style="margin:0 0 10px">Basic checks only until the replay is parsed.</p>`}<div class="top3">${bad.map(c=>`<div class="fix"><b>${esc(c.n)} <span class="when">${esc(c.val)}</span></b><div class="ev">${esc(c.d)}</div><div class="ad">→ ${esc(c.fx)}</div></div>`).join("")}</div>`:`<div class="empty">${parsed?"Every quick check looks fine for this game. Nice. The AI review can still find finer points.":"The basic checks (deaths, farm, damage vs other "+esc(heroN(hid))+" players) look fine. Laning, vision, item-timing and fight checks need the parsed replay: request a parse above."}</div>`})()}
        <p class="tiny muted" style="margin:4px 0 0">See every check in the Overview tab.</p></section>
+     ${parsed?replayHighlightsCard(match,me,rad,dur):""}
      <section class="card mpatch" id="thispatch"><h3 class="sec-t">📌 This patch <span class="x muted">Divine / Immortal public games · OpenDota</span></h3><div class="skel" style="height:72px"></div></section></div>
    <div class="pane" data-p="overview" role="tabpanel" id="pane-overview" aria-labelledby="tab-overview">
     <div class="grid g2"><section class="card"><h3 class="sec-t">🎯 vs other ${esc(heroN(hid))} players <span class="x muted" title="Share of recent public games on this hero that you did better than. 50 is average.">percentile</span></h3>${benchBars(me)}<p class="tiny muted" style="margin:8px 0 0">From OpenDota's benchmarks: the share of recent public ${esc(heroN(hid))} games you did better than. 50 = average. This is not the same as "% of your team's damage".</p></section>
@@ -1193,6 +1206,51 @@ async function fillThisPatch(el,dataP,match,me,rid){
 const hIco=(id,w=40)=>`<img loading="lazy" src="${heroImg(id)}" alt="" title="${esc(heroN(id))}" style="width:${w}px;height:${Math.round(w*.5625)}px;border-radius:5px;object-fit:cover;vertical-align:middle">`;
 function unitOf(key){if(typeof key!=="string")return{n:"Unknown"};if(key.startsWith("npc_dota_hero_")){const k=key.slice(14);const id=Object.keys(HEROES).find(i=>HEROES[i][1]===k);return id?{id:+id,n:heroN(id)}:{n:"Hero"}}
   if(/tower/.test(key))return{n:"Tower",ic:"🗼"};if(/roshan/.test(key))return{n:"Roshan",ic:"🐉"};if(/creep|siege|flagbearer/.test(key))return{n:"Creeps",ic:"🪓"};if(/neutral/.test(key))return{n:"Neutrals",ic:"🐺"};return{n:"Other unit",ic:"❔"}}
+
+function swingNote(ga,deaths){
+  if(!ga||ga.length<3)return "";
+  let best=0,from=0,to=0;
+  for(let i=2;i<ga.length;i++){const d=ga[i]-ga[i-2];if(d<best){best=d;from=i-2;to=i}}
+  if(best>-2500)return "";
+  const died=(deaths||[]).filter(d=>d.time>=from*60-15&&d.time<=to*60+15);
+  return ` · biggest drop ${fmtK(best)} from ${from}:00 to ${to}:00${died.length?` (you died at ${died.map(d=>mmss(d.time)).join(", ")})`:" (you did not die in that window)"}`;
+}
+function replayHighlightsCard(match,me,rad,dur){
+  const bits=[];
+  const dead=me.life_state_dead||0, lost=(me.deaths_log||[]).reduce((s,d)=>s+(d.gold_lost||0),0);
+  if(dead) bits.push({t:mmss(dead)+" dead",d:`${Math.round(dead/dur*100)}% of the game${lost?` · ${lost.toLocaleString()} gold lost`:""}`});
+  const dmg=me.damage||{};
+  let heroes=0,builds=0,rosh=0,creeps=0; const by={};
+  for(const [k,v] of Object.entries(dmg)){
+    const n=+v||0;
+    if(k.startsWith("npc_dota_hero_")||k.startsWith("illusion_npc_dota_hero_")){
+      heroes+=n; const hk=k.replace(/^illusion_/,"").replace(/^npc_dota_hero_/,""); by[hk]=(by[hk]||0)+n;
+    } else if(/tower|melee_rax|range_rax|_fort/.test(k)) builds+=n;
+    else if(/roshan/.test(k)) rosh+=n;
+    else if(/creep|siege|flagbearer/.test(k)) creeps+=n;
+  }
+  if(heroes||me.hero_damage) bits.push({t:fmtK(me.hero_damage||heroes||0)+" to heroes",d:`${fmtK(me.tower_damage||builds||0)} to buildings${rosh?" · "+fmtK(rosh)+" to Roshan":""}`});
+  const top=Object.entries(by).sort((a,b)=>b[1]-a[1]).slice(0,3);
+  if(top.length) bits.push({t:"Hit most",d:top.map(([k,v])=>{const id=Object.keys(HEROES).find(i=>HEROES[i][1]===k);return `${id?heroN(id):k.replace(/_/g," ")} (${fmtK(v)})`}).join(", ")});
+  if(me.lane_efficiency_pct!=null) bits.push({t:me.lane_efficiency_pct+"% lane gold",d:"Share of maximum possible lane gold by 10:00"});
+  const tsign=rad?1:-1, adv=(match.radiant_gold_adv||[]).map(x=>x*tsign);
+  let best=0,from=0,to=0;
+  for(let i=2;i<adv.length;i++){const d=adv[i]-adv[i-2];if(d<best){best=d;from=i-2;to=i}}
+  if(best<=-2500){
+    const died=(me.deaths_log||[]).filter(d=>d.time>=from*60-15&&d.time<=to*60+15);
+    bits.push({t:fmtK(best)+" gold swing",d:`${from}:00–${to}:00${died.length?` · you died at ${died.map(d=>mmss(d.time)).join(", ")}`:" · you were alive"}`});
+  }
+  const objs=match.objectives||[], deaths=me.deaths_log||[];
+  const deadAt=t=>deaths.some(d=>t>=d.time&&t<=d.time+(d.time_dead||45));
+  const roshE=objs.filter(o=>o.type==="CHAT_MESSAGE_ROSHAN_KILL");
+  const mine=roshE.filter(o=>o.team===(rad?2:3));
+  if(roshE.length) bits.push({t:`Alive for ${mine.filter(o=>!deadAt(o.time)).length}/${mine.length} Roshan`,d:`Your team ${mine.length} · enemy ${roshE.length-mine.length}`});
+  const smokes=(me.item_uses&&me.item_uses.smoke_of_deceit)||0;
+  if(smokes||(me.obs_placed||0)||(me.observer_kills||0)) bits.push({t:`${me.obs_placed||0} obs · ${smokes} smoke`,d:`${me.sen_placed||0} sentries · ${me.observer_kills||0} enemy observers dewarded`});
+  if(!bits.length) return "";
+  return `<section class="card"><h3 class="sec-t">📌 From the replay <span class="x muted">computed here, no AI</span></h3><div class="hlgrid">${bits.slice(0,6).map(b=>`<div class="hl"><b>${esc(b.t)}</b><span>${esc(b.d)}</span></div>`).join("")}</div></section>`;
+}
+
 function laningPane(match,me,ctx,posOf){
   if(!ctx.laneOpp.length)return`<section class="card gate"><div class="ico">🌲</div><h3>No lane opponents found</h3><p>OpenDota didn't put you in a lane with enemies (jungle or roaming), so there's no lane comparison for this game.</p></section>`;
   const t=Math.min(10,Math.floor(match.duration/60)),d=ctx.laneDiff;
@@ -1219,7 +1277,7 @@ function economyPane(match,me,opp,allies,rad,deaths){
   return`<section class="card"><h3 class="sec-t">💰 Net worth over time</h3>${lineChart({series:[{data:myNw||[],color:"#ffb84d",width:3},...(opNw?[{data:opNw,color:"#ff4f6e",dash:"6 4"}]:[])],markers:mk})}
    ${legend([["#ffb84d","You ("+heroN(me.hero_id)+")"],...(opp?[["#ff4f6e","Enemy in your role ("+heroN(opp.hero_id)+")",1]]:[]),["#ff4f6e","│ your deaths"]])}</section>
   <div class="grid g32"><section class="card"><h3 class="sec-t">⚖️ Team advantage <span class="x muted">your team minus enemy</span></h3>${ga.length?lineChart({series:[{data:ga,color:"#ffb84d",fill:"rgba(255,184,77,.12)"},{data:xa,color:"#5cc8ff",width:1.6}],w:chartW(.6),zero:true,markers:mk}):'<div class="empty">No team graph.</div>'}
-   ${legend([["#ffb84d","Gold"],["#5cc8ff","Experience"]])}<p class="small muted" style="margin:8px 0 0">Biggest lead <b class="win-c">${fmtK(Math.max(0,mx))}</b> at ${ga.indexOf(mx)}:00 · biggest deficit <b class="loss-c">${fmtK(Math.min(0,mn))}</b> at ${ga.indexOf(mn)}:00${mx>5000&&!(rad===!!match.radiant_win)?" · <b>a lead of 5k+ was thrown</b>: check your deaths after that minute":""}.</p></section>
+   ${legend([["#ffb84d","Gold"],["#5cc8ff","Experience"]])}<p class="small muted" style="margin:8px 0 0">Biggest lead <b class="win-c">${fmtK(Math.max(0,mx))}</b> at ${ga.indexOf(mx)}:00 · biggest deficit <b class="loss-c">${fmtK(Math.min(0,mn))}</b> at ${ga.indexOf(mn)}:00${mx>5000&&!(rad===!!match.radiant_win)?" · <b>a lead of 5k+ was thrown</b>: check your deaths after that minute":""}${swingNote(ga,deaths)}.</p></section>
    <section class="card"><h3 class="sec-t">🪙 Where your gold came from</h3>${gr.length?gr.sort((a,b)=>b[1]-a[1]).map(([n,v])=>`<div class="theme"><span class="n">${esc(n)}</span><div class="bar"><i style="width:${v/grT*100}%;background:var(--grad)"></i></div><span class="c" style="width:52px">${Math.round(v/grT*100)}%</span></div>`).join(""):'<div class="empty">No data.</div>'}
    ${me.gold_reasons&&me.gold_reasons[1]?`<p class="small muted" style="margin:8px 0 0">Gold lost to deaths: <b class="loss-c">${fmtK(Math.abs(me.gold_reasons[1]))}</b></p>`:""}</section></div>`;
 }

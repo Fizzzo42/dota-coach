@@ -145,6 +145,17 @@ async function valveChanges(cache, major, heroId, itemIds) {
   return bullets;
 }
 
+export function emptyPatchContext(match) {
+  const matchPatch = (PATCHES.find((p) => p[0] === (match && match.patch)) || [0, null])[1];
+  return {
+    rule: "Cite only these patch/meta numbers. Do not invent win rates, pick rates, or patch-note changes.",
+    availability: "unavailable",
+    availability_note: "Current-patch rates and notes could not be loaded. Do not invent win rates or patch changes. You may still compare popular_items_on_this_hero if that field is present.",
+    current_patch: matchPatch || "unknown",
+    match_patch: matchPatch || undefined,
+  };
+}
+
 function clip(obj, max = MAX_CHARS) {
   let s = JSON.stringify(obj);
   if (s.length <= max) return obj;
@@ -206,6 +217,17 @@ export async function buildPatchContext(cache, match, accountId, clientMeta) {
     patch_changes: changes.length ? changes : undefined,
     rates_note: (statsBy[hid] && !statsBy[hid]["8_pick"]) ? "Immortal (8_*) pick counts are empty in this OpenDota snapshot; Divine (7_*) is used." : undefined,
   };
+  const hasRates = !!(heroWr || matchups.length);
+  const hasNotes = !!(changes.length);
+  if (hasRates) ctx.availability = "full";
+  else if (hasNotes) ctx.availability = "notes_only";
+  else if (ctx.current_patch && ctx.current_patch !== "unknown") ctx.availability = "partial";
+  else ctx.availability = "unavailable";
+  if (!hasRates) {
+    ctx.availability_note = hasNotes
+      ? "High-rank win rates were not available for this review (client meta missing or failed). Cite only the patch notes below and popular_items_on_this_hero. Do not invent rates."
+      : "High-rank rates and patch notes were limited or missing. Do not invent win rates, pick rates, or patch-note changes.";
+  }
   for (const k of Object.keys(ctx)) if (ctx[k] == null) delete ctx[k];
   return clip(ctx);
 }
