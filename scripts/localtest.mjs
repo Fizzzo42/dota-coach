@@ -21,6 +21,8 @@ const aid = 428953965;
 const m1 = JSON.parse(fs.readFileSync("sample/m1.json", "utf8")), m0 = JSON.parse(fs.readFileSync("sample/m0.json", "utf8")), pop = JSON.parse(fs.readFileSync("sample/pop.json", "utf8"));
 const post = (body, extra = {}) => call("/api/analyze", { method: "POST", body: JSON.stringify(body), ...extra });
 console.log("resolve", await call("/api/resolve?q=" + encodeURIComponent("https://steamcommunity.com/profiles/76561198389219693")));
+console.log("resolve match-sized id", await call("/api/resolve?q=9077774232"));
+console.log("resolve bare name", await call("/api/resolve?q=Fizzzo"));
 let t0 = Date.now(); const [s2, a] = await post({ account_id: aid, match_id: m1.match_id, match: m1, popularity: pop });
 console.log("analyze", s2, a.analysis && a.analysis.status, a.cached, Date.now() - t0, "ms aiCalls", aiCalls, a.error);
 const { buildFacts } = await import("../src/facts.js");

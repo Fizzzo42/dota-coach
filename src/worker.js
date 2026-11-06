@@ -58,20 +58,21 @@ function toAccountId(n) {
   } catch { return null; }
 }
 async function resolveInput(env, q) {
-  q = String(q || "").trim().slice(0, 200);
+  q = String(q || "").normalize("NFC").trim().slice(0, 200);
   if (/^\d{1,20}$/.test(q)) return toAccountId(q);
   let m = /(?:opendota\.com|dotabuff\.com|stratz\.com)\/players\/(\d{1,20})/i.exec(q);
   if (m) return toAccountId(m[1]);
   m = /steamcommunity\.com\/profiles\/(\d{17})/i.exec(q);
   if (m) return toAccountId(m[1]);
-  m = /steamcommunity\.com\/id\/([A-Za-z0-9_-]{2,32})\/?$/i.exec(q) || /^([A-Za-z0-9_-]{2,32})$/.exec(q);
+  // Vanity URLs only (not a bare persona name). Steam has no CORS, so the browser asks us to resolve these.
+  m = /steamcommunity\.com\/id\/([A-Za-z0-9_-]{2,32})/i.exec(q);
   if (m) {
     const name = m[1];
     const c = await cacheGet(env, "vanity:" + name.toLowerCase());
     if (c) return c.id;
     const r = await fetch(`https://steamcommunity.com/id/${encodeURIComponent(name)}/?xml=1`, { headers: { "user-agent": "dota-coach" }, redirect: "follow" });
-    const t = r.ok ? (await r.text()).slice(0, 4000) : "";
-    const s = /<steamID64>(\d{17})<\/steamID64>/.exec(t);
+    const body = r.ok ? (await r.text()).slice(0, 4000) : "";
+    const s = /<steamID64>(\d{17})<\/steamID64>/.exec(body);
     const id = s ? toAccountId(s[1]) : null;
     await cachePut(env, "vanity:" + name.toLowerCase(), { id }, 86400);
     return id;

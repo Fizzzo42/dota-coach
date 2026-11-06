@@ -2,7 +2,7 @@
 
 AI reviews of recent public Dota 2 matches. Live at **https://dota-coach.fizzzo42.workers.dev**.
 
-Paste a Dota friend ID (Steam32), a Steam64 ID, a Steam profile link (`/profiles/…` or `/id/vanity`), or an OpenDota / Dotabuff / STRATZ player link. Pick one of your 20 latest matches from the last 14 days and get a coach-style review: a grade, 3-5 prioritised fixes with timestamps and numbers, what went well, and one focus for your next game. Every player and match has a shareable URL (`/p/<account>` and `/p/<account>/m/<match>`).
+Search your in-game name (from your browser, via OpenDota, so Worker IP limits don't get in the way), or paste a Dota friend ID (Steam32), a Steam64 ID, a Steam profile link (`/profiles/…` or `/id/vanity`), an OpenDota / Dotabuff / STRATZ player link, or a match ID to pick from that game's players. Pick one of your 20 latest matches from the last 14 days and get a coach-style review: a grade, 3-5 prioritised fixes with timestamps and numbers, what went well, and one focus for your next game. Every player and match has a shareable URL (`/p/<account>` and `/p/<account>/m/<match>`).
 
 ## What you get (v2, 2026-11-05)
 
