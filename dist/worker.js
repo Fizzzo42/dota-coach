@@ -609,11 +609,15 @@ function buildFacts(match, accountId, popularity) {
     findings.push(`Kill participation was ${pct(me.teamfight_participation)}% (your kills + assists, divided by your team's kills).`);
   }
   if (F.vision) {
-    findings.push(`You placed ${F.vision.observers_placed || 0} observer${(F.vision.observers_placed || 0) === 1 ? "" : "s"} and ${F.vision.sentries_placed || 0} sentr${(F.vision.sentries_placed || 0) === 1 ? "y" : "ies"} (bought ${F.vision.observers_bought || 0} observer${(F.vision.observers_bought || 0) === 1 ? "" : "s"} and ${F.vision.sentries_bought || 0} sentr${(F.vision.sentries_bought || 0) === 1 ? "y" : "ies"}).`);
-    if (F.vision.smokes_used || 0 || (F.vision.smokes_bought || 0)) findings.push(`Smoke: you used ${F.vision.smokes_used || 0} and bought ${F.vision.smokes_bought || 0}.`);
-    if (F.vision.avg_observer_lifetime) findings.push(`Your observers lasted ${F.vision.avg_observer_lifetime} on average.`);
-    if ((F.vision.your_observers_dewarded || []).length) findings.push(`${F.vision.your_observers_dewarded.length} of your observers were dewarded by a hero.`);
-    if ((F.vision.enemy_observers_dewarded || 0) > 0) findings.push(`You dewarded ${F.vision.enemy_observers_dewarded} enemy observer${F.vision.enemy_observers_dewarded === 1 ? "" : "s"}.`);
+    const support = pos >= 4;
+    const wardTouch = (F.vision.observers_placed || 0) + (F.vision.sentries_placed || 0) + (F.vision.observers_bought || 0) + (F.vision.sentries_bought || 0);
+    if (support || wardTouch > 0) {
+      findings.push(`You placed ${F.vision.observers_placed || 0} observer${(F.vision.observers_placed || 0) === 1 ? "" : "s"} and ${F.vision.sentries_placed || 0} sentr${(F.vision.sentries_placed || 0) === 1 ? "y" : "ies"} (bought ${F.vision.observers_bought || 0} observer${(F.vision.observers_bought || 0) === 1 ? "" : "s"} and ${F.vision.sentries_bought || 0} sentr${(F.vision.sentries_bought || 0) === 1 ? "y" : "ies"}).`);
+      if (F.vision.smokes_used || 0 || (F.vision.smokes_bought || 0)) findings.push(`Smoke: you used ${F.vision.smokes_used || 0} and bought ${F.vision.smokes_bought || 0}.`);
+      if (F.vision.avg_observer_lifetime) findings.push(`Your observers lasted ${F.vision.avg_observer_lifetime} on average.`);
+      if ((F.vision.your_observers_dewarded || []).length) findings.push(`${F.vision.your_observers_dewarded.length} of your observers were dewarded by a hero.`);
+      if ((F.vision.enemy_observers_dewarded || 0) > 0) findings.push(`You dewarded ${F.vision.enemy_observers_dewarded} enemy observer${F.vision.enemy_observers_dewarded === 1 ? "" : "s"}.`);
+    }
   }
   if (F.stats.time_dead) {
     findings.push(`You were dead for ${F.stats.time_dead}${F.stats.time_dead_pct != null ? ` (${F.stats.time_dead_pct}% of the game)` : ""}${F.stats.gold_lost_to_deaths ? ` and lost ${F.stats.gold_lost_to_deaths} gold to deaths` : ""}.`);
@@ -849,7 +853,7 @@ function fixText(text, g, notes) {
       return `${g.tfPart} of ${g.tfTotal} teamfights`;
     });
   }
-  const TARGET_NUM = /(?:at least|more than|fewer than|less than|at most|under|over|place|placing|buy|buying|have|aim for|target)\s+$/i;
+  const TARGET_LEAD = /(?:at least|more than|fewer than|less than|at most|under|over|(?<![a-z])place(?!d)|placing|buy|buying|aim for|target)\b/i;
   const rewriteWard = (kind, actual, extras = []) => {
     if (actual == null || !Number.isFinite(actual)) return;
     const ok = /* @__PURE__ */ new Set([actual, ...extras]);
@@ -859,8 +863,10 @@ function fixText(text, g, notes) {
       n = +n;
       if (n === actual) return m;
       if (ok.has(n) && n !== 1) return m;
+      const sentStart = Math.max(t.lastIndexOf(".", offset), t.lastIndexOf("!", offset), t.lastIndexOf("?", offset)) + 1;
+      const lead = t.slice(sentStart, offset);
       const before = t.slice(Math.max(0, offset - 28), offset);
-      if (TARGET_NUM.test(before)) return m;
+      if (TARGET_LEAD.test(lead) || /(?:at least|more than|fewer than|less than|at most|under|over|place|placing|buy|buying|aim for|target)\s+$/i.test(before)) return m;
       notes.push(`corrected "${m}" \u2192 ${noun(actual)}`);
       return noun(actual);
     });
@@ -1367,7 +1373,17 @@ async function runAI(env, facts) {
   await bump(env, `ai:neu:${d}`, neurons - CFG.RESERVE_NEURONS, endOfDay() + 86400);
   let text = out && out.choices && out.choices[0] && out.choices[0].message ? out.choices[0].message.content : out && out.response;
   if (typeof text !== "string") text = JSON.stringify(text || "");
-  return { review: validateReview(parseReview(text), facts), inTok, outTok, neurons };
+  const parsed = parseReview(text);
+  if (!usableReview(parsed)) throw new HttpError(502, "The AI model returned an unreadable review. Please try again.");
+  return { review: validateReview(parsed, facts), inTok, outTok, neurons };
+}
+function usableReview(r) {
+  if (!r || typeof r !== "object") return false;
+  if (!/^[A-F][+-]?$/.test(r.grade || "")) return false;
+  if (!r.headline || r.headline === "Review") return false;
+  if (!Array.isArray(r.improve) || r.improve.length < 3) return false;
+  if (/^[!?.,#\s]+$/.test(r.summary || "")) return false;
+  return true;
 }
 var CATEGORIES = ["laning", "farming", "deaths", "positioning", "vision", "itemization", "teamfights", "map_movement", "objectives", "skills"];
 function parseReview(text) {

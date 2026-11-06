@@ -92,7 +92,7 @@ function fixText(text, g, notes) {
   // Rewrite cited ward counts ("you placed 1 observer") but never target language
   // ("Place at least 3 observers"). Rewriting targets turned "place 2" into
   // "place 0" for cores who bought no wards.
-  const TARGET_NUM = /(?:at least|more than|fewer than|less than|at most|under|over|place|placing|buy|buying|have|aim for|target)\s+$/i;
+  const TARGET_LEAD = /(?:at least|more than|fewer than|less than|at most|under|over|(?<![a-z])place(?!d)|placing|buy|buying|aim for|target)\b/i;
   const rewriteWard = (kind, actual, extras = []) => {
     if (actual == null || !Number.isFinite(actual)) return;
     const ok = new Set([actual, ...extras]);
@@ -104,8 +104,10 @@ function fixText(text, g, notes) {
       n = +n;
       if (n === actual) return m;
       if (ok.has(n) && n !== 1) return m;
+      const sentStart = Math.max(t.lastIndexOf(".", offset), t.lastIndexOf("!", offset), t.lastIndexOf("?", offset)) + 1;
+      const lead = t.slice(sentStart, offset);
       const before = t.slice(Math.max(0, offset - 28), offset);
-      if (TARGET_NUM.test(before)) return m;
+      if (TARGET_LEAD.test(lead) || /(?:at least|more than|fewer than|less than|at most|under|over|place|placing|buy|buying|aim for|target)\s+$/i.test(before)) return m;
       notes.push(`corrected "${m}" → ${noun(actual)}`);
       return noun(actual);
     });

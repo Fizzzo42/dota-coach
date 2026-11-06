@@ -10,7 +10,7 @@ const D1 = { async batch(sts) { const out = []; for (const st of sts) out.push(s
   async all() { return { results: db.prepare(conv).all(...args) }; },
   async run() { const s = db.prepare(conv); if (s.reader) { s.all(...args); return { meta: { changes: 1 } }; } const r = s.run(...args); return { meta: { changes: r.changes } }; } }; return st; } };
 let aiCalls = 0;
-const AI = { async run(model, inp) { aiCalls++; return { choices: [{ message: { content: JSON.stringify({ headline: "Mock", grade: "B", summary: "s", went_well: ["a"], improve: [{ title: "t", when: "1:00", evidence: "e", advice: "x" }], next_game_focus: "f" }) } }], usage: { prompt_tokens: 3000, completion_tokens: 1500, neurons: 230 } }; } };
+const AI = { async run(model, inp) { aiCalls++; return { choices: [{ message: { content: JSON.stringify({ headline: "Mock", grade: "B", summary: "s", went_well: ["a"], improve: [{ title: "t", when: "1:00", evidence: "e", advice: "x", category: "deaths" }, { title: "u", when: "2:00", evidence: "e2", advice: "y", category: "farming" }, { title: "v", when: "3:00", evidence: "e3", advice: "z", category: "itemization" }], next_game_focus: "f" }) } }], usage: { prompt_tokens: 3000, completion_tokens: 1500, neurons: 230 } }; } };
 const env = { DB: D1, AI, SESSION_KEY: "k", ADMIN_SECRET: "adm" };
 // OpenDota as seen from the Worker: per-match canned answers, otherwise 429 (like the real shared Worker IPs)
 const OD = {}; let odCalls = 0; const realFetch = globalThis.fetch;
@@ -128,6 +128,12 @@ const targetFocus = validateReview({
   next_game_focus: "Place at least 3 observers before 10:00",
 }, { ...valFacts, vision: { observers_placed: 0, sentries_placed: 0 } });
 console.log("val target wards kept", targetFocus.next_game_focus);
+const combo = validateReview({
+  headline: "ok", grade: "B", summary: "ok", went_well: [],
+  improve: [{ title: "Ward earlier", when: "0-10", evidence: "late first observer", advice: "ward earlier", category: "vision" }],
+  next_game_focus: "Place at least 3 observers and 2 sentries before 10:00",
+}, { ...valFacts, vision: { observers_placed: 10, sentries_placed: 24 } });
+console.log("val combo targets kept", combo.next_game_focus);
 console.log("val checks",
   cleaned.headline.includes("30 assists") && cleaned.headline.includes("26/27") &&
   cleaned.summary.includes("the 48th percentile") && cleaned.summary.includes("2 observers") &&
@@ -135,7 +141,8 @@ console.log("val checks",
   cleaned.improve[0].evidence.includes("26 of 27") &&
   cleaned.improve[0].advice.includes("26 of 27") &&
   cleaned.next_game_focus.includes("2 observers") &&
-  targetFocus.next_game_focus.includes("3 observers") && !targetFocus.next_game_focus.includes("0 observer"));
+  targetFocus.next_game_focus.includes("3 observers") && !targetFocus.next_game_focus.includes("0 observer") &&
+  combo.next_game_focus.includes("2 sentries") && !combo.next_game_focus.includes("24"));
 
 const realPath = "/tmp/m9077774232.json";
 if (fs.existsSync(realPath)) {

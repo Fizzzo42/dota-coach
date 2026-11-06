@@ -146,7 +146,17 @@ async function runAI(env, facts) {
   await bump(env, `ai:neu:${d}`, neurons - CFG.RESERVE_NEURONS, endOfDay() + 86400);
   let text = out && out.choices && out.choices[0] && out.choices[0].message ? out.choices[0].message.content : (out && out.response);
   if (typeof text !== "string") text = JSON.stringify(text || "");
-  return { review: validateReview(parseReview(text), facts), inTok, outTok, neurons };
+  const parsed = parseReview(text);
+  if (!usableReview(parsed)) throw new HttpError(502, "The AI model returned an unreadable review. Please try again.");
+  return { review: validateReview(parsed, facts), inTok, outTok, neurons };
+}
+function usableReview(r) {
+  if (!r || typeof r !== "object") return false;
+  if (!/^[A-F][+-]?$/.test(r.grade || "")) return false;
+  if (!r.headline || r.headline === "Review") return false;
+  if (!Array.isArray(r.improve) || r.improve.length < 3) return false;
+  if (/^[!?.,#\s]+$/.test(r.summary || "")) return false;
+  return true;
 }
 // Fixed topic list for "improve" points, so recurring mistakes can be counted across a player's reviews.
 const CATEGORIES = ["laning", "farming", "deaths", "positioning", "vision", "itemization", "teamfights", "map_movement", "objectives", "skills"];
