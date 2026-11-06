@@ -28,8 +28,25 @@ async function once() {
   }
   const me = match.players.find((p) => p.account_id === aid);
   const pop = me ? await od(`/heroes/${me.hero_id}/itemPopularity`).catch(() => null) : null;
+  let meta = null;
+  if (me) {
+    const rad = me.player_slot < 128;
+    const enemies = match.players.filter((p) => p && (p.player_slot < 128) !== rad);
+    const laneOpp = enemies.filter((p) => me.lane != null && p.lane === me.lane);
+    const [stats, mus, patches] = await Promise.all([
+      od("/heroStats").catch(() => null),
+      od(`/heroes/${me.hero_id}/matchups`).catch(() => null),
+      od("/constants/patch").catch(() => null),
+    ]);
+    const want = new Set([me.hero_id, ...laneOpp.map((p) => p.hero_id)].filter(Boolean));
+    const hero_stats = Array.isArray(stats) ? stats.filter((h) => want.has(h.id)).map((h) => ({ id: h.id, "7_pick": h["7_pick"] | 0, "7_win": h["7_win"] | 0, "8_pick": h["8_pick"] | 0, "8_win": h["8_win"] | 0 })) : [];
+    const enemyIds = new Set(enemies.map((p) => p.hero_id));
+    const matchups = Array.isArray(mus) ? mus.filter((m) => enemyIds.has(m.hero_id)).map((m) => ({ hero_id: m.hero_id, games_played: m.games_played | 0, wins: m.wins | 0 })) : [];
+    const cur = Array.isArray(patches) && patches.length ? patches[patches.length - 1] : null;
+    meta = { hero_stats, matchups, current_patch: cur ? { id: cur.id, name: cur.name, date: cur.date } : null };
+  }
   const t = Date.now();
-  const [status, res] = await site("/api/analyze", { account_id: aid, match_id: mid, match: trimMatch(match), popularity: pop });
+  const [status, res] = await site("/api/analyze", { account_id: aid, match_id: mid, match: trimMatch(match), popularity: pop, meta });
   console.log(status, res.error || `${res.analysis.status} (cached: ${res.cached}) in ${((Date.now() - t) / 1000).toFixed(1)} s -> ${SITE}/p/${aid}/m/${mid}`);
   return res;
 }

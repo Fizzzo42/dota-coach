@@ -11,7 +11,7 @@ Search your in-game name (from your browser, via OpenDota, so Worker IP limits d
 - **"Your focus for next game"** card: the latest AI review's focus, or the top pattern.
 - **Coach history**: all AI reviews of the player, with the mistake categories that keep coming back.
 - **Recent AI reviews** on the start page: the latest reviews anyone requested, with the player the review is for (persona and avatar from OpenDota), hero, result and K/D/A. Requesters are not stored separately from the reviewed player, so the list labels that player as "requested for" and never shows IPs or visitor ids.
-- **Match deep dive** (`/p/<account>/m/<match>`, tabs, `#laning` etc. are linkable): benchmark percentiles, instant rule-of-thumb "quick check" (top 3 problems, no AI), laning at 10:00 vs lane opponents + last-hit curve, net-worth vs enemy in your role, team gold/XP advantage with your deaths marked, gold sources, item timeline + popular items on the hero, every death in context (pick-off vs teamfight, gold lost, team lead), teamfight table, ward map, an interactive vision timeline (which observers and sentries are up at each second, plus recent team deaths), runes, scoreboard.
+- **Match deep dive** (`/p/<account>/m/<match>`, tabs, `#laning` etc. are linkable): benchmark percentiles, a **This patch** card (the hero's Divine/Immortal win rate from OpenDota `/heroStats` plus popular core items vs what you bought), instant rule-of-thumb "quick check" (top 3 problems, no AI), laning at 10:00 vs lane opponents + last-hit curve, net-worth vs enemy in your role, team gold/XP advantage with your deaths marked, gold sources, item timeline + popular items on the hero, every death in context (pick-off vs teamfight, gold lost, team lead), teamfight table, ward map, an interactive vision timeline (which observers and sentries are up at each second, plus recent team deaths), runes, scoreboard.
 - **AI review** now tags each fix with a category and, when earlier reviews exist, comments on progress (`previous_reviews` are read from D1, not from the upload).
 - Remembers the last 6 profiles locally; Web Share on mobile; bulk "request parse" for up to 5 unparsed recent games.
 
@@ -21,7 +21,7 @@ All dashboard and deep-dive numbers are computed in the visitor's browser from O
 
 ```
 Browser (single page, src/ui.html)
-  ├─ OpenDota API (directly, with the visitor's own IP and quota): profile, recent matches, match, parse request, item popularity
+  ├─ OpenDota API (directly, with the visitor's own IP and quota): profile, recent matches, match, parse request, item popularity, heroStats, hero matchups, constants/patch
   └─ Worker dota-coach (src/worker.js), Cloudflare Free plan
        ├─ D1 "dota-coach": analyses (cached reviews), counters (budgets and rate limits), cache (Steam vanity lookups)
        ├─ GET /api/reviews/recent: latest finished AI reviews (read-only, no AI) for the start-page feed
@@ -46,6 +46,7 @@ Browser (single page, src/ui.html)
 - **Timelines and timings:** a 5-40 min timeline, item timings, ability casts and the skill build.
 - **Play events:** vision (for supports), each death with its fight context, map side and team gold lead, kills timing, teamfights, runes, buybacks, gold sources, damage taken and objectives.
 - **Item benchmark:** the most popular items on that hero.
+- **Current-patch context** (`current_patch_context`, ~300 tokens): the hero's Divine/Immortal win rate, lane-opponent rates, matchup rates vs the five enemies, and a short list of Valve patch-note changes for that hero and the items the player bought. OpenDota numbers are fetched in the browser (same reason as the other stats) and POSTed with the match; Valve notes (`https://www.dota2.com/datafeed/patchnoteslist` and `/patchnotes?version=X&language=english`) are fetched by the Worker and cached in D1 for a day. The prompt tells the model to cite only these meta numbers and not invent patch changes or win rates.
 
 The prompt (`src/prompt.js`) tells the model to use only these facts. General knowledge has to be labelled as general advice, and the review should be tailored to hero, role and bracket.
 

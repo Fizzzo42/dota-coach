@@ -254,6 +254,12 @@ footer{margin-top:40px;color:var(--mute);font-size:12.5px;line-height:1.7;border
   .vctrl{gap:6px}
   .vctrl input[type=range]{flex-basis:100%;order:5;height:36px}
 }
+
+/* this-patch card */
+.mpatch .mw{font:700 22px/1.15 var(--head)}
+.mpatch .ml{display:flex;justify-content:space-between;gap:12px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line)}
+.mpatch .ml:last-child{border-bottom:0}
+.mpatch .bought{margin-top:10px}
 /* recent AI reviews on the start page */
 .recent-ai{margin-top:8px}
 .rrev{display:grid;grid-template-columns:44px minmax(140px,240px) 52px minmax(140px,1fr) 92px;align-items:center;gap:12px;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.025);color:var(--ink);margin-bottom:8px;transition:border-color .15s,background .15s,transform .15s}
@@ -950,6 +956,24 @@ async function requestParse(mid){
 }
 async function freshMatch(mid){const m=await od(`/matches/${mid}`);if(m)mem.set("od:/matches/"+mid,{d:m,e:Date.now()+120000});return m}
 function trim(m){for(const k of DROP_TOP)delete m[k];for(const p of m.players||[])for(const k of DROP_PLAYER)delete p[k];return m}
+async function collectMeta(match,me){
+  const hid=me&&me.hero_id;
+  const rad=me&&me.player_slot<128;
+  const enemies=(match.players||[]).filter(p=>p&&(p.player_slot<128)!==rad);
+  const laneOpp=enemies.filter(p=>me&&me.lane!=null&&p.lane===me.lane);
+  const [stats,pop,mus,patches]=await Promise.all([
+    od("/heroStats",{ttl:86400}).catch(()=>null),
+    hid?od(`/heroes/${hid}/itemPopularity`,{ttl:86400}).catch(()=>null):null,
+    hid?od(`/heroes/${hid}/matchups`,{ttl:86400}).catch(()=>null):null,
+    od("/constants/patch",{ttl:86400}).catch(()=>null),
+  ]);
+  const want=new Set([hid,...laneOpp.map(p=>p.hero_id)].filter(Boolean));
+  const hero_stats=Array.isArray(stats)?stats.filter(h=>want.has(h.id)).map(h=>({id:h.id,"7_pick":h["7_pick"]|0,"7_win":h["7_win"]|0,"8_pick":h["8_pick"]|0,"8_win":h["8_win"]|0})):[];
+  const enemyIds=new Set(enemies.map(p=>p.hero_id));
+  const matchups=Array.isArray(mus)?mus.filter(m=>enemyIds.has(m.hero_id)).map(m=>({hero_id:m.hero_id,games_played:m.games_played|0,wins:m.wins|0})):[];
+  const cur=Array.isArray(patches)&&patches.length?patches[patches.length-1]:null;
+  return {popularity:pop, meta:{hero_stats,matchups,current_patch:cur?{id:cur.id,name:cur.name,date:cur.date}:null}};
+}
 const jobs={};
 function review(aid,mid,onState){
   const key=mid+":"+aid; if(jobs[key])return jobs[key];
@@ -961,9 +985,10 @@ function review(aid,mid,onState){
       const s=await api("/api/status"); if(s.budget_exhausted)throw new Error("Today's free AI budget is used up (this site runs on a free daily allowance). Reviews resume after 00:00 UTC. The free stats breakdown above still works.");
       if(s.turnstile&&!s.session){onState("check");await humanCheck()}
       onState("ai");
-      const pop=await od(`/heroes/${(match.players.find(p=>p.account_id===aid)||{}).hero_id}/itemPopularity`,{ttl:3*86400}).catch(()=>null);
+      const me0=match.players.find(p=>p.account_id===aid)||{};
+      const extra=await collectMeta(match,me0);
       match=trim(JSON.parse(JSON.stringify(match)));
-      const body=JSON.stringify({account_id:aid,match_id:mid,match,popularity:pop});
+      const body=JSON.stringify({account_id:aid,match_id:mid,match,popularity:extra.popularity,meta:extra.meta});
       return await withHuman(()=>api("/api/analyze",{method:"POST",body}));
     }finally{delete jobs[key]}
   })();
@@ -1054,11 +1079,14 @@ async function matchView(aid,mid){
    <div class="items" style="margin-top:14px">${[0,1,2,3,4,5].map(i=>itemTile(itemKey(me["item_"+i]))).join("")}<span style="width:8px"></span>${[0,1,2].map(i=>itemTile(itemKey(me["backpack_"+i]),"sm")).join("")}${me.item_neutral?`<span style="width:8px"></span>${itemTile(itemKey(me.item_neutral),"sm")}`:""}</div></section>
   <nav class="tabs" id="tabs">${TABS.map(([k,n])=>`<button data-t="${k}" class="${k===tab?"on":""}">${n}</button>`).join("")}</nav>
   <div id="panes">
-   <div class="pane" data-p="coach"><div id="aibox"></div>
+   <div class="pane" data-p="coach">
+     <section class="card mpatch" id="thispatch"><h3 class="sec-t">📌 This patch <span class="x muted">Divine / Immortal public games · OpenDota</span></h3><div class="skel" style="height:72px"></div></section>
+     <div id="aibox"></div>
      <section class="card"><h3 class="sec-t">⚡ Quick check <span class="x muted">instant, no AI · rules of thumb for ${esc(POS[pos].split(" · ")[1])}</span></h3>${(()=>{const bad=checks.filter(c=>c.st!=="good").sort((a,b)=>(b.st==="bad")-(a.st==="bad")||b.sev-a.sev).slice(0,3);
        return bad.length?`${parsed?"":`<p class="small muted" style="margin:0 0 10px">Basic checks only until the replay is parsed.</p>`}<div class="top3">${bad.map(c=>`<div class="fix"><b>${esc(c.n)} <span class="when">${esc(c.val)}</span></b><div class="ev">${esc(c.d)}</div><div class="ad">→ ${esc(c.fx)}</div></div>`).join("")}</div>`:`<div class="empty">${parsed?"Every quick check looks fine for this game. Nice. The AI review can still find finer points.":"The basic checks (deaths, farm, damage vs other "+esc(heroN(hid))+" players) look fine. Laning, vision, item-timing and fight checks need the parsed replay: request a parse above."}</div>`})()}
        <p class="tiny muted" style="margin:4px 0 0">See all checks in the Overview tab.</p></section></div>
-   <div class="pane" data-p="overview"><div class="grid g2"><section class="card"><h3 class="sec-t">🎯 vs other ${esc(heroN(hid))} players <span class="x muted">percentile</span></h3>${benchBars(me)}<p class="tiny muted" style="margin:8px 0 0">From OpenDota's benchmarks: the share of recent public ${esc(heroN(hid))} games you did better than. 50 = average.</p></section>
+   <div class="pane" data-p="overview"><section class="card mpatch" id="thispatch2"><h3 class="sec-t">📌 This patch <span class="x muted">Divine / Immortal public games · OpenDota</span></h3><div class="skel" style="height:72px"></div></section>
+    <div class="grid g2"><section class="card"><h3 class="sec-t">🎯 vs other ${esc(heroN(hid))} players <span class="x muted">percentile</span></h3>${benchBars(me)}<p class="tiny muted" style="margin:8px 0 0">From OpenDota's benchmarks: the share of recent public ${esc(heroN(hid))} games you did better than. 50 = average.</p></section>
      <section class="card"><h3 class="sec-t">✅ All checks</h3>${checks.length?checks.map(c=>`<div class="check ${c.st}"><span class="dotc">${c.st==="good"?"✓":c.st==="ok"?"~":"!"}</span><div><b>${esc(c.n)}</b><div class="d">${esc(c.d)}</div>${c.st!=="good"?`<div class="fx">→ ${esc(c.fx)}</div>`:""}</div><span class="val">${esc(c.val)}</span></div>`).join(""):`<div class="empty">No checks available.</div>`}</section></div></div>
    <div class="pane" data-p="laning"></div><div class="pane" data-p="economy"></div><div class="pane" data-p="items"></div><div class="pane" data-p="deaths"></div><div class="pane" data-p="vision"></div><div class="pane" data-p="board"></div>
   </div>`;
@@ -1079,6 +1107,55 @@ async function matchView(aid,mid){
   $$("#tabs button").forEach(b=>b.onclick=()=>{show(b.dataset.t);const t=$("#tabs");if(t.getBoundingClientRect().top<0||window.scrollY>t.offsetTop)window.scrollTo({top:t.offsetTop-70,behavior:"smooth"})});
   show(tab);
   aiBox(aid,mid,a,match,me,rid);
+  const patchP=loadThisPatchData(match,me);
+  fillThisPatch($("#thispatch"),patchP,match,me,rid);
+  fillThisPatch($("#thispatch2"),patchP,match,me,rid);
+}
+async function loadThisPatchData(match,me){
+  const hid=me.hero_id;
+  const [stats,pop,patches]=await Promise.all([
+    od("/heroStats",{ttl:86400}).catch(()=>null),
+    od(`/heroes/${hid}/itemPopularity`,{ttl:86400}).catch(()=>null),
+    od("/constants/patch",{ttl:86400}).catch(()=>null),
+  ]);
+  return {stats,pop,patches};
+}
+function wrPct(w,p){return p?`${(100*w/p).toFixed(1)}%`:null}
+function highRankHtml(h){
+  if(!h)return'<span class="muted">No high-rank sample</span>';
+  const d=h["7_pick"]?`<b>${wrPct(h["7_win"],h["7_pick"])}</b> Divine <span class="muted">(${h["7_pick"].toLocaleString()} picks)</span>`:"";
+  const i=h["8_pick"]?` · <b>${wrPct(h["8_win"],h["8_pick"])}</b> Immortal <span class="muted">(${h["8_pick"].toLocaleString()})</span>`:"";
+  return d+i||'<span class="muted">No Divine/Immortal sample yet</span>';
+}
+async function fillThisPatch(el,dataP,match,me,rid){
+  if(!el)return;
+  try{
+    const {stats,pop,patches}=await dataP;
+    if(rid!==routeId||!el.isConnected)return;
+    const hid=me.hero_id;
+    const h=Array.isArray(stats)?stats.find(x=>x.id===hid):null;
+    const rad=me.player_slot<128;
+    const enemies=(match.players||[]).filter(p=>p&&(p.player_slot<128)!==rad);
+    const laneOpp=enemies.filter(p=>me.lane!=null&&p.lane===me.lane);
+    const cur=Array.isArray(patches)&&patches.length?patches[patches.length-1]:null;
+    const bought=new Set((me.purchase_log||[]).map(i=>i.key));
+    const top=(o,n)=>Object.entries(o||{}).sort((a,b)=>b[1]-a[1]).map(([id])=>itemKey(id)).filter(k=>k&&itemCost(k)>=1400&&!/ward|tango|clarity|flask|mango|faerie|branches|smoke|dust|tpscroll|tome|blood_grenade|recipe_/.test(k)).slice(0,6);
+    const core=[...new Set([...top((pop||{}).mid_game_items,6),...top((pop||{}).late_game_items,6)])].slice(0,8);
+    const patchName=cur?`${cur.name}${cur.date?` · ${String(cur.date).slice(0,10)}`:""}`:"this patch";
+    const laneBits=laneOpp.map(p=>{
+      const s=Array.isArray(stats)?stats.find(x=>x.id===p.hero_id):null;
+      return `<div class="ml"><span>vs ${esc(heroN(p.hero_id))}</span><span>${highRankHtml(s)}</span></div>`;
+    }).join("");
+    const items=core.length?`<div class="bought"><div class="tiny muted" style="margin-bottom:6px">Popular core items · ✓ you bought it</div><div class="items">${core.map(k=>`<span style="position:relative">${itemTile(k)}${bought.has(k)?'<span style="position:absolute;right:-4px;top:-6px;font-size:12px;background:var(--mint);color:#062;border-radius:50%;width:16px;height:16px;display:grid;place-items:center;font-weight:800">✓</span>':""}</span>`).join("")}</div></div>`:"";
+    el.innerHTML=`<h3 class="sec-t">📌 This patch <span class="x muted">${esc(patchName)} · OpenDota Divine/Immortal</span></h3>
+      <div class="mw">${esc(heroN(hid))}</div>
+      <div style="margin:6px 0 10px">${highRankHtml(h)}</div>
+      ${laneBits}
+      ${items}
+      <p class="tiny muted" style="margin:10px 0 0">Public-match rates, not a live pro sample. Immortal (8_*) is sometimes empty in OpenDota's snapshot.</p>`;
+  }catch{
+    if(rid===routeId&&el.isConnected)el.remove();
+  }
 }
 const hIco=(id,w=40)=>`<img loading="lazy" src="${heroImg(id)}" alt="" title="${esc(heroN(id))}" style="width:${w}px;height:${Math.round(w*.5625)}px;border-radius:5px;object-fit:cover;vertical-align:middle">`;
 function unitOf(key){if(typeof key!=="string")return{n:"Unknown"};if(key.startsWith("npc_dota_hero_")){const k=key.slice(14);const id=Object.keys(HEROES).find(i=>HEROES[i][1]===k);return id?{id:+id,n:heroN(id)}:{n:"Hero"}}

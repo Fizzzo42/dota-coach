@@ -1,6 +1,7 @@
 // Dota Coach: AI match reviews from public OpenDota data, on Cloudflare Workers + D1 + Workers AI.
 import { buildFacts, heroName } from "./facts.js";
 import { SYSTEM_PROMPT, userPrompt } from "./prompt.js";
+import { sanitizeMeta, buildPatchContext } from "./meta.js";
 import { trimMatch } from "./trim.js";
 import HTML from "./ui.html";
 import ADMIN_HTML from "./admin.html";
@@ -277,6 +278,11 @@ async function apiAnalyze(env, req, ipH) {
   let facts, ai;
   try {
     facts = buildFacts(match, aid, sanitizePopularity(body.popularity));
+    try {
+      const cache = { get: (k) => cacheGet(env, k), put: (k, v, ttl) => cachePut(env, k, v, ttl) };
+      const ctx = await buildPatchContext(cache, match, aid, sanitizeMeta(body.meta));
+      if (ctx) facts.current_patch_context = ctx;
+    } catch { /* reviews still work without live patch notes */ }
     const prev = await previousReviews(env, aid, mid, Number(match.start_time));
     if (prev.length) facts.previous_reviews = prev;
     ai = await runAI(env, facts);
