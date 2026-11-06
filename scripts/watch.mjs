@@ -1,6 +1,6 @@
 // Local auto-reviewer (runs from your own PC/IP, because OpenDota blocks Cloudflare's shared Worker IPs).
-// Usage: ADMIN_SECRET=$(cat ADMIN_SECRET.txt) node scripts/watch.mjs <account_id> [--match <id>] [--loop]
-// Without --match it reviews the newest eligible match that has no review yet. --loop re-checks every 10 minutes.
+// Usage: ADMIN_SECRET=$(cat ADMIN_SECRET.txt) node scripts/watch.mjs <account_id> [--match <id>] [--loop] [--regen]
+// Without --match it reviews the newest eligible match that has no review yet. --regen deletes the saved review first so it is rewritten with the current fact sheet. --loop re-checks every 10 minutes.
 import { trimMatch } from "../src/trim.js";
 const SITE = process.env.SITE || "https://dota-coach.fizzzo42.workers.dev", OD = "https://api.opendota.com/api";
 const args = process.argv.slice(2), aid = Number(args[0]);
@@ -44,6 +44,10 @@ async function once() {
     const matchups = Array.isArray(mus) ? mus.filter((m) => enemyIds.has(m.hero_id)).map((m) => ({ hero_id: m.hero_id, games_played: m.games_played | 0, wins: m.wins | 0 })) : [];
     const cur = Array.isArray(patches) && patches.length ? patches[patches.length - 1] : null;
     meta = { hero_stats, matchups, current_patch: cur ? { id: cur.id, name: cur.name, date: cur.date } : null };
+  }
+  if (args.includes("--regen")) {
+    const [ds, del] = await site("/api/admin", { action: "delete_review", match_id: mid, account_id: aid });
+    console.log("regen delete", ds, del);
   }
   const t = Date.now();
   const [status, res] = await site("/api/analyze", { account_id: aid, match_id: mid, match: trimMatch(match), popularity: pop, meta });

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#09080f">
 <title>Dota Coach · Analyse your Dota 2 games and get better</title>
 <meta name="description" content="Free Dota 2 coach: dashboard, benchmarks, laning, deaths, vision and AI match reviews for your recent public games. Built on OpenDota.">
-<meta property="og:title" content="Dota Coach"><meta property="og:description" content="Analyse your Dota 2 games: benchmarks, laning, deaths, vision and a free AI coach review.">
+<meta property="og:title" content="Dota Coach"><meta property="og:description" content="Analyse your Dota 2 games: benchmarks, laning, deaths, vision and a free AI coach review."><meta property="og:type" content="website"><meta name="twitter:card" content="summary">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ff5d3a'/%3E%3Cstop offset='1' stop-color='%23ffb84d'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%2314111f'/%3E%3Cpath d='M14 48 L32 12 L50 48 Z' fill='none' stroke='url(%23g)' stroke-width='6' stroke-linejoin='round'/%3E%3Ccircle cx='32' cy='38' r='5' fill='%23ffb84d'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -191,8 +191,11 @@ tr:last-child td{border-bottom:0}
 .review .hl{display:flex;gap:16px;align-items:center}.review .hl p{margin:0;font:600 19px/1.35 var(--head)}
 .review h4{margin:20px 0 10px;font:600 12px var(--head);letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
 .well li{margin:5px 0;color:var(--ink2)}
-.nextf{border-radius:14px;padding:14px 16px;background:linear-gradient(130deg,rgba(255,93,58,.18),rgba(154,123,255,.12));border:1px solid rgba(255,140,80,.4);font-weight:600}
+.nextf{border-radius:14px;padding:14px 16px;background:linear-gradient(130deg,rgba(255,93,58,.18),rgba(154,123,255,.12));border:1px solid rgba(255,140,80,.4);font-weight:600;font-size:17px;line-height:1.4}
 .nextf span{display:block;font:600 11px var(--head);letter-spacing:.16em;text-transform:uppercase;color:var(--amber);margin-bottom:4px}
+.sharebar{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.gtrend{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 12px}
+.gtrend a{text-decoration:none}
 .progress{border-left:3px solid var(--sky);padding:8px 12px;background:rgba(92,200,255,.06);border-radius:0 10px 10px 0;color:var(--ink2);font-size:14px}
 details{margin-top:14px}summary{cursor:pointer;color:var(--mute);font-size:13px}
 pre{white-space:pre-wrap;word-break:break-word;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:12px;max-height:420px;overflow:auto}
@@ -623,10 +626,72 @@ async function findPlayer(q,btn){
 }
 bindPlayerSearch($("#q"),$("#qhits"),$("#sb"));
 function showErr(m){$$(".msg.err.tmp").forEach(x=>x.remove());view.insertAdjacentHTML("afterbegin",`<div class="msg err tmp fade">${esc(m)}</div>`);window.scrollTo(0,0)}
-async function share(title){
+async function share(title, text){
   const url=location.href;
-  if(navigator.share&&matchMedia("(pointer:coarse)").matches){try{await navigator.share({title,url});return}catch{}}
+  if(navigator.share&&matchMedia("(pointer:coarse)").matches){try{await navigator.share({title,text:text||"",url});return}catch{}}
   try{await navigator.clipboard.writeText(url);toast("Link copied")}catch{toast(url)}
+}
+function wrapCardText(ctx, text, maxWidth, maxLines){
+  const words=String(text||"").split(/\s+/).filter(Boolean); const lines=[]; let line="";
+  for(const w of words){
+    const t=line?line+" "+w:w;
+    if(ctx.measureText(t).width<=maxWidth) line=t;
+    else { if(line) lines.push(line); line=w; if(lines.length>=maxLines-1) break; }
+  }
+  if(line && lines.length<maxLines) lines.push(line);
+  return lines;
+}
+async function downloadShareCard(opts){
+  const W=1200,H=630,c=document.createElement("canvas"); c.width=W; c.height=H;
+  const ctx=c.getContext("2d");
+  const bg=ctx.createLinearGradient(0,0,W,H); bg.addColorStop(0,"#14111f"); bg.addColorStop(.55,"#1c1630"); bg.addColorStop(1,"#2a1520");
+  ctx.fillStyle=bg; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="rgba(255,93,58,.16)"; ctx.beginPath(); ctx.arc(1080,80,260,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle="rgba(154,123,255,.14)"; ctx.beginPath(); ctx.arc(80,560,220,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle="#8e89aa"; ctx.font="700 22px Chakra Petch, sans-serif"; ctx.fillText("DOTA COACH", 64, 70);
+  ctx.fillStyle="#ffb84d"; ctx.font="600 18px Manrope, sans-serif"; ctx.fillText((opts.result||"REVIEW")+(opts.kda?"  ·  "+opts.kda:""), 64, 108);
+  if(opts.grade){
+    ctx.fillStyle="#ffb84d";
+    ctx.beginPath(); ctx.roundRect(64, 140, 120, 120, 24); ctx.fill();
+    ctx.fillStyle="#1a0d06"; ctx.font="700 64px Chakra Petch, sans-serif"; ctx.textAlign="center";
+    ctx.fillText(String(opts.grade).slice(0,2), 124, 220); ctx.textAlign="left";
+  }
+  ctx.fillStyle="#f2f0fb"; ctx.font="700 48px Chakra Petch, sans-serif";
+  const heroX=opts.grade?220:64;
+  wrapCardText(ctx, opts.hero||"Match review", 880, 1).forEach((ln,i)=>ctx.fillText(ln, heroX, 190+i*54));
+  ctx.fillStyle="#cfcbe4"; ctx.font="600 28px Manrope, sans-serif";
+  wrapCardText(ctx, opts.headline||"", 1070, 2).forEach((ln,i)=>ctx.fillText(ln, 64, 320+i*38));
+  if(opts.focus){
+    ctx.fillStyle="#ffb84d"; ctx.font="700 16px Chakra Petch, sans-serif"; ctx.fillText("NEXT GAME", 64, 430);
+    ctx.fillStyle="#f2f0fb"; ctx.font="600 26px Manrope, sans-serif";
+    wrapCardText(ctx, opts.focus, 1070, 2).forEach((ln,i)=>ctx.fillText(ln, 64, 470+i*36));
+  }
+  ctx.fillStyle="#8e89aa"; ctx.font="500 20px Manrope, sans-serif";
+  ctx.fillText((location.origin+location.pathname).replace(/^https:\/\//,""), 64, 590);
+  const blob=await new Promise(res=>c.toBlob(res,"image/png"));
+  if(!blob){toast("Couldn't make the card");return}
+  const file=new File([blob],`dota-coach-${(opts.hero||"review").replace(/\s+/g,"-").toLowerCase()}.png`,{type:"image/png"});
+  if(navigator.share && navigator.canShare && navigator.canShare({files:[file]})){
+    try{await navigator.share({title:opts.title||"Dota Coach",text:opts.headline||"",files:[file]});return}catch(e){ if(e && e.name==="AbortError") return; }
+  }
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=file.name; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+  toast("Share card saved");
+}
+function bindReviewShare(a,match,me){
+  const r=a.review||{}, hid=me&&me.hero_id;
+  const win=match&&me?isRad(me)===!!match.radiant_win:null;
+  const opts={
+    title:`${heroN(hid)} review · Dota Coach`,
+    grade:r.grade||"",
+    hero:heroN(hid),
+    result:win==null?"":win?"VICTORY":"DEFEAT",
+    headline:r.headline||"",
+    focus:r.next_game_focus||"",
+    kda:me?`${me.kills}/${me.deaths}/${me.assists}`:""
+  };
+  const cl=$("#copylink"); if(cl) cl.onclick=()=>share(opts.title, [opts.headline, opts.focus?("Next game: "+opts.focus):""].filter(Boolean).join(" — "));
+  const sc=$("#savecard"); if(sc) sc.onclick=()=>downloadShareCard(opts);
 }
 function route(){
   clearTimeout(pollT);stopVisionPlay();routeId++;
@@ -897,8 +962,9 @@ async function playerView(aid){
     ${heroes.length>8?`<button class="ghost sm" id="morehero" style="margin-top:10px">Show all ${heroes.length} heroes</button>`:""}
     ${rolesN>=3?`<h3 class="sec-t" style="margin-top:20px">🧭 Lanes <span class="x muted">parsed games only (${rolesN})</span></h3>${Object.entries(roles).sort((a,b)=>b[1].g-a[1].g).map(([k,r])=>`<div class="theme"><span class="n">${ROLE_N[k]}</span>${wrBar(r.w,r.g)}<span class="c muted">${r.g}</span></div>`).join("")}`:""}</section>
    <section class="card fade"><h3 class="sec-t">🧠 Coach history <span class="x muted">${revs.length} AI review${revs.length===1?"":"s"}</span></h3>
-    ${revs.length?`${themeL.length?`<p class="small muted" style="margin:0 0 6px">What the coach flagged most often:</p>${themeL.map(([c,n])=>`<div class="theme"><span class="n">${CATS[c][1]} ${CATS[c][0]}</span><div class="bar"><i style="width:${n/tmax*100}%;background:var(--grad)"></i></div><span class="c">${n}×</span></div>`).join("")}`:""}
-     <div style="margin-top:12px">${revs.slice(0,6).map(r=>`<a class="revrow" data-go href="/p/${aid}/m/${r.match_id}"><span class="grade sm g-${esc((r.grade||"?")[0])}">${esc(r.grade||"?")}</span><img loading="lazy" src="${heroImg(r.hero_id)}" alt=""><div class="grow"><div class="rt">${esc(r.headline||"Review")}</div><div class="tiny muted">${esc(heroN(r.hero_id))} · ${ago(r.start_time)}</div></div></a>`).join("")}</div>`
+    ${revs.length?`${revs.length>=2?`<p class="small muted" style="margin:0 0 4px">Review grades over time (oldest → newest)</p><div class="gtrend">${revs.slice().reverse().map(r=>`<a data-go href="/p/${aid}/m/${r.match_id}" class="grade sm g-${esc((r.grade||"?")[0])}" title="${esc(heroN(r.hero_id))} · ${esc(r.grade||"?")}">${esc(r.grade||"?")}</a>`).join("")}</div>`:""}
+     ${themeL.length?`<p class="small muted" style="margin:0 0 6px">What the coach flagged most often:</p>${themeL.map(([c,n])=>`<div class="theme"><span class="n">${CATS[c][1]} ${CATS[c][0]}</span><div class="bar"><i style="width:${n/tmax*100}%;background:var(--grad)"></i></div><span class="c">${n}×</span></div>`).join("")}${themeL[0]&&themeL[0][1]>=3?`<p class="small" style="margin:8px 0 0;color:var(--ink2)">Habit to break: <b>${esc(CATS[themeL[0][0]][0])}</b> showed up in ${themeL[0][1]} of ${revs.length} reviews.</p>`:""}`:""}
+     <div style="margin-top:12px">${revs.slice(0,6).map(r=>`<a class="revrow" data-go href="/p/${aid}/m/${r.match_id}"><span class="grade sm g-${esc((r.grade||"?")[0])}">${esc(r.grade||"?")}</span><img loading="lazy" src="${heroImg(r.hero_id)}" alt=""><div class="grow"><div class="rt">${esc(r.headline||"Review")}</div><div class="tiny muted">${esc(heroN(r.hero_id))} · ${ago(r.start_time)}${r.next_game_focus?` · next: ${esc(String(r.next_game_focus).slice(0,80))}`:""}</div></div></a>`).join("")}</div>`
     :`<div class="empty">No AI reviews yet. Open a recent game marked <span class="badge go">AI review ready</span> and let the coach review it. Every review is added here, so you can see which mistakes keep coming back.</div>`}</section>
   </div>
   <section class="card fade"><h3 class="sec-t">🎮 Recent matches <span class="x"><span class="mfilter"><button class="chip on" data-f="all">All</button><button class="chip" data-f="ready">Review ready</button><button class="chip" data-f="parse">Needs parse</button><button class="chip" data-f="rev">Reviewed</button></span></span></h3>
@@ -1193,9 +1259,16 @@ async function fillThisPatch(el,dataP,match,me,rid){
       return `<div class="ml"><span>vs ${esc(heroN(p.hero_id))}</span><span>${highRankHtml(s)}</span></div>`;
     }).join("");
     const items=core.length?`<div class="bought"><div class="tiny muted" style="margin-bottom:6px">Popular core items · ✓ you bought it</div><div class="items">${core.map(k=>`<span style="position:relative">${itemTile(k)}${bought.has(k)?'<span style="position:absolute;right:-4px;top:-6px;font-size:12px;background:var(--mint);color:#062;border-radius:50%;width:16px;height:16px;display:grid;place-items:center;font-weight:800">✓</span>':""}</span>`).join("")}</div></div>`:"";
+    const b=me.benchmarks||{};
+    const youVs=BENCH.filter(([k])=>b[k]&&b[k].pct!=null).map(([k,n])=>{
+      const pct=Math.round(b[k].pct*100);
+      const col=pct>=60?"var(--mint)":pct>=40?"var(--amber)":"var(--rose)";
+      return `<div class="ml"><span>${esc(n)}</span><span>you: <b style="color:${col}">${pct}th percentile</b> vs public ${esc(heroN(hid))}</span></div>`;
+    }).join("");
     el.innerHTML=`<h3 class="sec-t">📌 This patch <span class="x muted">${esc(patchName)} · OpenDota Divine/Immortal</span></h3>
       <div class="mw">${esc(heroN(hid))}</div>
       <div style="margin:6px 0 10px">${highRankHtml(h)}</div>
+      ${youVs?`<p class="tiny muted" style="margin:4px 0 6px">Your numbers this game vs typical public games on ${esc(heroN(hid))} (all ranks). Hero win rates above are Divine/Immortal only.</p>${youVs}`:""}
       ${laneBits}
       ${items}
       <p class="tiny muted" style="margin:10px 0 0">Public-match rates, not a live pro sample. Immortal (8_*) is sometimes empty in OpenDota's snapshot.</p>`;
@@ -1497,7 +1570,7 @@ function scoreboard(match,aid,posOf){
 function aiBox(aid,mid,a,match,me,rid){
   const box=$("#aibox");if(!box)return;
   const eligible=match.start_time>=nowS()-MAX_AGE&&match.duration>=600;
-  if(a&&(a.status==="done"||a.status==="basic")){box.innerHTML=renderReview(a);return}
+  if(a&&(a.status==="done"||a.status==="basic")){box.innerHTML=renderReview(a);bindReviewShare(a,match,me);return}
   if(a&&a.status==="running"&&!jobs[mid+":"+aid]){box.innerHTML=`<section class="card"><div class="ai-wait"><div class="orb"></div><div><b class="hd" style="font-size:18px">The coach is writing this review…</b><p class="muted" style="margin:4px 0 0">Usually 20 to 60 seconds. This page updates by itself.</p></div></div></section>`;pollT=setTimeout(()=>{if(rid===routeId)matchView(aid,mid)},8000);return}
   if(!eligible){box.innerHTML=`<section class="card"><div class="row"><span style="font-size:22px">🧠</span><div class="grow"><b>AI review not available for this game</b><div class="small muted">${match.duration<600?"Games shorter than 10 minutes aren't reviewed.":"AI reviews cover your games from the last 14 days. Everything below is still free to explore."}</div></div></div></section>`;return}
   const ready=parsedOk(match);
@@ -1549,6 +1622,7 @@ function renderReview(a){
   ${r.progress?`<h4>📈 Progress since your last review</h4><div class="progress">${esc(r.progress)}</div>`:""}
   ${(r.went_well||[]).length?`<h4>What went well</h4><ul class="well">${r.went_well.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
   <details><summary>Show the data the coach saw</summary><pre>${esc(JSON.stringify(a.facts,null,1))}</pre></details>
+  <div class="sharebar"><button type="button" class="ghost sm" id="copylink">Copy review link</button><button type="button" class="ghost sm" id="savecard">Save share card</button></div>
   <p class="tiny muted" style="margin:12px 0 0">Written by ${esc(a.model||"AI")} ${a.source==="auto"?"(auto-review) ":""}on ${new Date(a.updated_at*1000).toLocaleString()}. One review per game, shared with anyone who opens this link.</p></section>`;
 }
 // Turnstile: get a short-lived verified session cookie, then retry the action

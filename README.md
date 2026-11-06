@@ -2,14 +2,14 @@
 
 AI reviews of recent public Dota 2 matches. Live at **https://dota-coach.fizzzo42.workers.dev**.
 
-Search your in-game name (from your browser, via OpenDota, so Worker IP limits don't get in the way), or paste a Dota friend ID (Steam32), a Steam64 ID, a Steam profile link (`/profiles/…` or `/id/vanity`), an OpenDota / Dotabuff / STRATZ player link, or a match ID to pick from that game's players. Pick one of your 20 latest matches from the last 14 days and get a coach-style review: a grade, 3-5 prioritised fixes with timestamps and numbers, what went well, and one focus for your next game. Every player and match has a shareable URL (`/p/<account>` and `/p/<account>/m/<match>`).
+Search your in-game name (from your browser, via OpenDota, so Worker IP limits don't get in the way), or paste a Dota friend ID (Steam32), a Steam64 ID, a Steam profile link (`/profiles/…` or `/id/vanity`), an OpenDota / Dotabuff / STRATZ player link, or a match ID to pick from that game's players. Pick one of your 20 latest matches from the last 14 days and get a coach-style review: a grade, 3-5 prioritised fixes with timestamps and numbers, what went well, and one focus for your next game. Every player and match has a shareable URL (`/p/<account>` and `/p/<account>/m/<match>`). Opening a reviewed match link shows that review's grade, headline and next-game focus in the page title and Open Graph tags, and the review itself has Copy link / Save share card buttons (the card is drawn in the browser, with no extra Worker cost).
 
 ## What you get (v2, 2026-11-05)
 
 - **Player dashboard** (`/p/<account>`): win rate, K/D/A, GPM/XPM, a benchmark score (0-100, how GPM, XPM, last hits, hero damage and deaths rank against OpenDota's `/benchmarks` for that hero), form strip, a "form" chart of the last 20 games with a 5-game average, win rate by game length and solo vs party, hero pool with win rate and per-hero benchmark score, lane win rates (parsed games).
 - **Patterns in your games**: plain statistics over the last 60 normal/ranked games (deaths in wins vs losses, tilt after losses, session fatigue, long vs short games, best/worst hero, hero pool spread, weakest/strongest benchmark).
 - **"Your focus for next game"** card: the latest AI review's focus, or the top pattern.
-- **Coach history**: all AI reviews of the player, with the mistake categories that keep coming back.
+- **Coach history**: all AI reviews of the player, with the mistake categories that keep coming back, a grade strip over time, and the habit that shows up most often.
 - **Recent AI reviews** on the start page: the latest reviews anyone requested, with the player the review is for (persona and avatar from OpenDota), hero, result and K/D/A. Requesters are not stored separately from the reviewed player, so the list labels that player as "requested for" and never shows IPs or visitor ids.
 - **Match deep dive** (`/p/<account>/m/<match>`, tabs, `#laning` etc. are linkable): the Coach tab leads with the AI review's next-game focus and top fixes (or an instant "top things to fix" card if there is no review yet), then a compact **From the replay** card (time dead, gold lost, damage split, who you hit, lane efficiency, Roshan presence, the biggest gold swing) and a **This patch** card (the hero's Divine/Immortal win rate from OpenDota `/heroStats` plus popular core items vs what you bought). Other tabs cover benchmark percentiles, laning at 10:00 vs lane opponents + last-hit curve, net-worth vs enemy in your role, team gold/XP advantage with your deaths marked, gold sources, item timeline + popular items on the hero, every death in context (pick-off vs teamfight, gold lost, team lead), teamfight table, ward map, an interactive vision timeline (which observers and sentries are up at each second, plus recent team deaths), runes, scoreboard. Kill participation and teamfight presence are shown as two different numbers. Hover a match-header stat for a plain-language tip.
 - **AI review** now tags each fix with a category and, when earlier reviews exist, comments on progress (`previous_reviews` are read from D1, not from the upload).
@@ -53,7 +53,7 @@ The prompt (`src/prompt.js`) tells the model to use only these facts. General kn
 
 **Teamfight presence.** A player is in a recorded teamfight only if they dealt damage, died, got a kill, or used an ability in that fight (`teamfights[].players[i]`, same index as `match.players`). Healing or lifesteal alone does not count — that previously marked Queen of Pain as 27/27 in match 9077774232. OpenDota's `teamfight_participation` is a different number: (kills + assists) / team kills. The UI and the fact sheet keep both, and label them separately.
 
-**Number checks (`src/validate.js`).** After the model writes a review, the Worker rewrites a few known slips against the fact sheet: swapped kills/assists, `N/N teamfights` that disagrees with `you_participated/total`, ward counts, a percentile written as "% of team damage", and a K/D/A whose three numbers are a permutation of the real one. It does not invent new advice.
+**Number checks (`src/validate.js`).** After the model writes a review, the Worker rewrites a few known slips against the fact sheet: swapped kills/assists, `N/N teamfights` that disagrees with `you_participated/total`, cited ward counts ("you placed N observers"), a percentile written as "% of team damage", and a K/D/A whose three numbers are a permutation of the real one. Target language is left alone ("Place at least 3 observers" is not rewritten to the player's actual count), which previously turned a core's "place 2 wards" into "place 0 wards". It does not invent new advice.
 
 ## Anti-abuse and limits (all in `CFG` at the top of `src/worker.js`)
 
@@ -65,8 +65,8 @@ The prompt (`src/prompt.js`) tells the model to use only these facts. General kn
 | Turnstile (managed) before any new review → HMAC-signed HttpOnly session cookie | 12 h, max 20 verifications per IP per day |
 | New reviews per IP (IPv6 keyed by /64) per day | 8 |
 | New reviews per browser session per day | 8 |
-| New reviews per Dota account per day | 6 |
-| Only recent matches | last 14 days, ≥ 10 min, the account must be in the match |
+| New reviews per Dota account per day | 6 (admin/`watch.mjs` skips this, so regenerating saved reviews does not block that player's auto-reviews the same day) |
+| Only recent matches | last 14 days, ≥ 10 min, the account must be in the match (admin may refresh an older saved review) |
 | Parsed replays only | `/api/analyze` returns `409 {"error":"Replay not parsed yet…","need_parse":true}` unless the upload has a parser `version`, isn't flagged `od_data.has_parsed=false`, and the player has `gold_t`/`lh_t` timelines. The Worker also asks OpenDota itself (`/matches/{id}`, reads only the first bytes, 4 s timeout, positive answers cached 30 days) and refuses if OpenDota says unparsed. If OpenDota can't be reached from the Worker, the upload check decides. **As of 2026-11-01 that is always the case**: the probe below got `429 minute rate limit exceeded` (remaining-day −26,398) from the Worker, so in practice the gate trusts the uploaded data, like the rest of the trust model. All of this runs before the budget, quotas and the AI call, so a refused request uses no quota (only the per-minute burst counter). Admin/`watch.mjs` requests are gated too. |
 | Burst limits | RL 60/min (all API), RL_HEAVY 10/min (POST + resolve), plus an exact D1 counter of 12/min for the same routes |
 | Input validation | numeric IDs only; POST must be same-origin JSON; 8 KB body cap (1.5 MB for `/api/analyze`) |
@@ -121,7 +121,7 @@ Check whether the Worker can reach OpenDota right now (the parse gate's cross-ch
 curl -s -X POST $S/api/admin -H "$A" -H 'content-type: application/json' -d '{"action":"probe_opendota","match_id":123}'
 ```
 
-Delete a review so it can be regenerated:
+Delete a review so it can be regenerated (or use `watch.mjs --match <id> --regen`, which deletes then re-runs the current fact sheet):
 
 ```bash
 curl -s -X POST $S/api/admin -H "$A" -H 'content-type: application/json' -d '{"action":"delete_review","match_id":123,"account_id":456}'
@@ -135,6 +135,7 @@ The browser version is at `/admin`; paste the secret there.
 - **Background:** a Worker cron can't do this, because OpenDota blocks Worker IPs (see above). The cron runs hourly for housekeeping only. For a background watcher, run this on your own PC:
   ```bash
   ADMIN_SECRET=$(cat ADMIN_SECRET.txt) node scripts/watch.mjs <account_id> --loop
+  ADMIN_SECRET=$(cat ADMIN_SECRET.txt) node scripts/watch.mjs <account_id> --match <id> --regen
   ```
   It uses your IP for OpenDota and the admin token instead of Turnstile. The global budget and per-player caps still apply.
 

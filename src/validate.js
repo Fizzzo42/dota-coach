@@ -89,24 +89,29 @@ function fixText(text, g, notes) {
     });
   }
 
-  if (g.obs != null && Number.isFinite(g.obs)) {
-    const ok = new Set([g.obs, ...g.obsWindows]);
-    const rewriteObs = (m, n) => {
+  // Rewrite cited ward counts ("you placed 1 observer") but never target language
+  // ("Place at least 3 observers"). Rewriting targets turned "place 2" into
+  // "place 0" for cores who bought no wards.
+  const TARGET_NUM = /(?:at least|more than|fewer than|less than|at most|under|over|place|placing|buy|buying|have|aim for|target)\s+$/i;
+  const rewriteWard = (kind, actual, extras = []) => {
+    if (actual == null || !Number.isFinite(actual)) return;
+    const ok = new Set([actual, ...extras]);
+    const noun = kind === "obs"
+      ? (n) => `${n} observer${n === 1 ? "" : "s"}`
+      : (n) => `${n} sentr${n === 1 ? "y" : "ies"}`;
+    const re = kind === "obs" ? /\b(\d{1,3})\s+observers?\b/gi : /\b(\d{1,3})\s+sentr(?:y|ies)\b/gi;
+    t = t.replace(re, (m, n, offset) => {
       n = +n;
-      if (n === g.obs) return m;
+      if (n === actual) return m;
       if (ok.has(n) && n !== 1) return m;
-      notes.push(`corrected "${m}" → ${g.obs} observer${g.obs === 1 ? "" : "s"}`);
-      return `${g.obs} observer${g.obs === 1 ? "" : "s"}`;
-    };
-    t = t.replace(/\b(\d{1,3})\s+observers?\b/gi, rewriteObs);
-  }
-  if (g.sen != null && Number.isFinite(g.sen)) {
-    t = t.replace(/\b(\d{1,3})\s+sentr(?:y|ies)\b/gi, (m, n) => {
-      if (+n === g.sen) return m;
-      notes.push(`corrected "${m}" → ${g.sen} sentr${g.sen === 1 ? "y" : "ies"}`);
-      return `${g.sen} sentr${g.sen === 1 ? "y" : "ies"}`;
+      const before = t.slice(Math.max(0, offset - 28), offset);
+      if (TARGET_NUM.test(before)) return m;
+      notes.push(`corrected "${m}" → ${noun(actual)}`);
+      return noun(actual);
     });
-  }
+  };
+  rewriteWard("obs", g.obs, g.obsWindows);
+  rewriteWard("sen", g.sen);
 
   t = t.replace(/\b(\d{1,3})%\s+of(?:\s+your)?\s+team(?:'s)?\s+(?:hero\s+)?damage\b/gi, (m, n) => {
     n = +n;
@@ -145,5 +150,12 @@ export function validateReview(review, facts) {
     next_game_focus: clip(fixText(review.next_game_focus, g, notes), 400),
     progress: review.progress ? clip(fixText(review.progress, g, notes), 400) : undefined,
   };
+  if (typeof out.next_game_focus === "string" && /\b(?:at least|place|placing)\s+0\b/i.test(out.next_game_focus)) {
+    const first = (out.improve || []).find((x) => x && x.title);
+    if (first) {
+      notes.push("replaced zero-count next_game_focus");
+      out.next_game_focus = clip(first.title + (first.advice ? ": " + first.advice : ""), 400);
+    }
+  }
   return out;
 }

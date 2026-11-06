@@ -208,13 +208,14 @@ async function openDotaParsed(env, mid) {
   } catch { return null; }
 }
 // Plausibility checks on the uploaded match. They stop junk and keep the "recent matches only" rule; see README for the trust model.
-function checkMatch(match, mid, aid) {
+function checkMatch(match, mid, aid, opts = {}) {
   if (!match || typeof match !== "object" || Number(match.match_id) !== mid || !Array.isArray(match.players) || match.players.length < 2 || match.players.length > 24)
     throw new HttpError(400, "That doesn't look like OpenDota data for this match.");
   const me = match.players.find((p) => p && Number(p.account_id) === aid);
   if (!me) throw new HttpError(403, "This account isn't visible in that match. The player needs 'Expose Public Match Data' enabled in Dota 2.");
   const t = now(), st = Number(match.start_time), dur = Number(match.duration);
-  if (!(st > t - CFG.MAX_MATCH_AGE_DAYS * 86400 && st < t + 600)) throw new HttpError(403, `Only matches from the last ${CFG.MAX_MATCH_AGE_DAYS} days can be reviewed.`);
+  if (!(st < t + 600) || (!(st > t - CFG.MAX_MATCH_AGE_DAYS * 86400) && !opts.allowOld))
+    throw new HttpError(403, `Only matches from the last ${CFG.MAX_MATCH_AGE_DAYS} days can be reviewed.`);
   if (!(dur >= 600 && dur <= 6 * 3600)) throw new HttpError(403, "Matches shorter than 10 minutes aren't reviewed.");
   return me;
 }
@@ -260,7 +261,7 @@ async function apiAnalyze(env, req, ipH) {
   if (!(Number(body.match.version) > 0)) throw new HttpError(409, NOT_PARSED_MSG, { need_parse: true });
   if (turnstileOn(env) && !sid) throw new HttpError(401, "Please confirm you're human first.", { need_turnstile: true });
   const match = sanitize(trimMatch(body.match));
-  const me = checkMatch(match, mid, aid);
+  const me = checkMatch(match, mid, aid, { allowOld: admin });
   // Parse gate, part 2: the sanitized upload must carry parsed timelines, and OpenDota itself must not say "unparsed".
   // Both run before any budget, quota or AI call, so a refused request costs the visitor nothing.
   if (!isParsed(match, aid)) throw new HttpError(409, NOT_PARSED_MSG, { need_parse: true });
@@ -269,7 +270,7 @@ async function apiAnalyze(env, req, ipH) {
   const d = day();
   if (!admin && !(await take(env, `ip:${d}:${ipH}`, CFG.PER_IP_DAY))) throw new HttpError(429, `Daily limit reached: ${CFG.PER_IP_DAY} new reviews per visitor per day. Already-reviewed matches stay free to view.`);
   if (!admin && sid && !(await take(env, `ses:${d}:${sid}`, CFG.PER_SESSION_DAY))) throw new HttpError(429, "Daily review limit for this browser reached.");
-  if (!(await take(env, `pl:${d}:${aid}`, CFG.PER_PLAYER_DAY))) throw new HttpError(429, `This player already got ${CFG.PER_PLAYER_DAY} new reviews today. Try again tomorrow.`);
+  if (!admin && !(await take(env, `pl:${d}:${aid}`, CFG.PER_PLAYER_DAY))) throw new HttpError(429, `This player already got ${CFG.PER_PLAYER_DAY} new reviews today. Try again tomorrow.`);
   // claim the row so parallel requests can't pay twice
   const t = now();
   await env.DB.prepare("DELETE FROM analyses WHERE match_id=?1 AND account_id=?2 AND (status='failed' OR (status='running' AND updated_at < ?3))").bind(mid, aid, t - 300).run();
@@ -476,6 +477,38 @@ async function apiAdmin(env, req, url) {
   return json({ day_utc: d, model: CFG.MODEL, limits: CFG, budget: b, analyses_by_status: statuses.results, recent: recentRows.results, top_counters_today: cnt.results });
 }
 
+function escHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+async function pageResponse(env, path) {
+  let html = HTML.replace("__SITEKEY__", turnstileOn(env) ? env.TURNSTILE_SITEKEY : "");
+  const m = /^\/p\/(\d{1,10})\/m\/(\d{1,12})\/?$/.exec(path);
+  if (m) {
+    const aid = validId(m[1]), mid = validMatch(m[2]);
+    if (aid && mid) {
+      try {
+        const row = await getRow(env, mid, aid);
+        if (finished(row)) {
+          let rev = null; try { rev = JSON.parse(row.review); } catch {}
+          const hero = heroName(row.hero_id);
+          const grade = rev && /^[A-F][+-]?$/.test(rev.grade) ? rev.grade : "";
+          const headline = rev && rev.headline ? String(rev.headline).slice(0, 200) : "";
+          const focus = rev && rev.next_game_focus ? String(rev.next_game_focus).slice(0, 180) : "";
+          const title = `${grade ? grade + " · " : ""}${hero} review — Dota Coach`;
+          const desc = [headline, focus ? "Next game: " + focus : ""].filter(Boolean).join(" ").slice(0, 280)
+            || `Free AI review of this ${hero} game.`;
+          html = html
+            .replace(/<title>[^<]*<\/title>/, `<title>${escHtml(title)}</title>`)
+            .replace(/<meta name="description" content="[^"]*">/, `<meta name="description" content="${escHtml(desc)}">`)
+            .replace(/<meta property="og:title" content="[^"]*">/, `<meta property="og:title" content="${escHtml(title)}">`)
+            .replace(/<meta property="og:description" content="[^"]*">/, `<meta property="og:description" content="${escHtml(desc)}">`);
+        }
+      } catch {}
+    }
+  }
+  return new Response(html, { headers: SEC_HEADERS });
+}
+
 const SEC_HEADERS = {
   "content-type": "text/html; charset=utf-8",
   "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' data: https://cdn.cloudflare.steamstatic.com https://avatars.steamstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://api.opendota.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -486,7 +519,7 @@ async function handle(req, env, ctx) {
   const url = new URL(req.url);
   const p = url.pathname;
   if (req.method === "GET" && (p === "/" || /^\/p\/\d{1,10}(\/m\/\d{1,12})?\/?$/.test(p))) {
-    return new Response(HTML.replace("__SITEKEY__", turnstileOn(env) ? env.TURNSTILE_SITEKEY : ""), { headers: SEC_HEADERS });
+    return pageResponse(env, p);
   }
   if (req.method === "GET" && p === "/admin") return new Response(ADMIN_HTML, { headers: { ...SEC_HEADERS, "cache-control": "no-store" } });
   if (p === "/robots.txt") return new Response("User-agent: *\nDisallow: /api/\n", { headers: { "content-type": "text/plain" } });

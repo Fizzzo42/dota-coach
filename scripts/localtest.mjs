@@ -59,13 +59,19 @@ await call("/api/admin", { method: "POST", headers: { authorization: "Bearer adm
 const m8 = JSON.parse(JSON.stringify(m1)); m8.match_id = 8; console.log("budget refusal", await post({ account_id: aid, match_id: 8, match: m8 }));
 console.log("cached still ok", (await call(`/api/analysis/${m1.match_id}/${aid}`))[1].analysis.status);
 const html = await W.fetch(new Request("https://x.test/p/1/m/2"), env, {}); console.log("html", html.status, (await html.text()).length);
+const og = await W.fetch(new Request("https://x.test/p/" + aid + "/m/" + m1.match_id), env, {});
+const ogTxt = await og.text();
+console.log("og review page", og.status, /<title>[^<]*review — Dota Coach<\/title>/.test(ogTxt), ogTxt.includes("og:title"));
 await W.scheduled({}, env, { waitUntil: (p) => p.then(() => console.log("cron ok")) });
 // caps: per player per day, then per IP per day
 console.log("off:", (await call("/api/admin", { method: "POST", headers: { authorization: "Bearer adm" }, body: JSON.stringify({ action: "force_budget_exhausted", off: true }) }))); console.log("budget now", (await call("/api/admin", { headers: { authorization: "Bearer adm" } }))[1].budget);
 await call("/api/admin", { method: "POST", headers: { authorization: "Bearer adm" }, body: JSON.stringify({ action: "force_budget_exhausted", off: true }) });
 const codes = [];
 for (let i = 0; i < 6; i++) { const mm = JSON.parse(JSON.stringify(m1)); mm.match_id = 100 + i; codes.push((await post({ account_id: aid, match_id: 100 + i, match: mm }, { ip: "9.9.9.9" }))[0]); }
-console.log("same player, new IP:", codes.join(" "), (await post({ account_id: aid, match_id: 200, match: { ...m1, match_id: 200 } }, { ip: "9.9.9.9" }))[1].error);
+const playerCap = await post({ account_id: aid, match_id: 200, match: { ...m1, match_id: 200 } }, { ip: "9.9.9.9" });
+console.log("same player, new IP:", codes.join(" "), playerCap[1].error);
+const adminBypass = await post({ account_id: aid, match_id: 201, match: { ...m1, match_id: 201 } }, { headers: { authorization: "Bearer adm" } });
+console.log("admin bypasses player cap", adminBypass[0], adminBypass[1] && adminBypass[1].analysis && adminBypass[1].analysis.status, adminBypass[1] && adminBypass[1].error);
 const c2 = [];
 for (let i = 0; i < 10; i++) { const mm = JSON.parse(JSON.stringify(m1)); mm.match_id = 300 + i; const other = 1000 + i; mm.players.find((p) => p.account_id === aid).account_id = other; const r = await post({ account_id: other, match_id: 300 + i, match: mm }, { ip: "8.8.8.8" }); c2.push(r[0]); if (r[0] !== 200) console.log("  ->", r[1].error); }
 console.log("many players, one IP:", c2.join(" "), "aiCalls", aiCalls);
@@ -107,7 +113,7 @@ const dirty = {
   summary: "You dealt 48% of team damage and placed 1 observer.",
   went_well: ["12/30/12 KDA"],
   improve: [{ title: "Fight", when: "all", evidence: "present in 27 of 27 teamfights", advice: "join all 27 teamfights", category: "teamfights" }],
-  next_game_focus: "Place more than 1 observer",
+  next_game_focus: "You only placed 1 observer",
 };
 const cleaned = validateReview(dirty, valFacts);
 console.log("val headline", cleaned.headline);
@@ -116,13 +122,20 @@ console.log("val well", cleaned.went_well[0]);
 console.log("val evidence", cleaned.improve[0].evidence);
 console.log("val advice", cleaned.improve[0].advice);
 console.log("val focus", cleaned.next_game_focus);
+const targetFocus = validateReview({
+  headline: "ok", grade: "B", summary: "ok", went_well: [],
+  improve: [{ title: "Die less", when: "lane", evidence: "4 deaths before 10:00", advice: "Use your escape before the dive", category: "deaths" }],
+  next_game_focus: "Place at least 3 observers before 10:00",
+}, { ...valFacts, vision: { observers_placed: 0, sentries_placed: 0 } });
+console.log("val target wards kept", targetFocus.next_game_focus);
 console.log("val checks",
   cleaned.headline.includes("30 assists") && cleaned.headline.includes("26/27") &&
   cleaned.summary.includes("the 48th percentile") && cleaned.summary.includes("2 observers") &&
   cleaned.went_well[0].includes("12/12/30") &&
   cleaned.improve[0].evidence.includes("26 of 27") &&
   cleaned.improve[0].advice.includes("26 of 27") &&
-  cleaned.next_game_focus.includes("2 observers"));
+  cleaned.next_game_focus.includes("2 observers") &&
+  targetFocus.next_game_focus.includes("3 observers") && !targetFocus.next_game_focus.includes("0 observer"));
 
 const realPath = "/tmp/m9077774232.json";
 if (fs.existsSync(realPath)) {
