@@ -9,8 +9,16 @@ const D1 = { async batch(sts) { const out = []; for (const st of sts) out.push(s
   async first() { const s = db.prepare(conv); return s.reader ? s.get(...args) ?? null : (s.run(...args), null); },
   async all() { return { results: db.prepare(conv).all(...args) }; },
   async run() { const s = db.prepare(conv); if (s.reader) { s.all(...args); return { meta: { changes: 1 } }; } const r = s.run(...args); return { meta: { changes: r.changes } }; } }; return st; } };
-let aiCalls = 0;
-const AI = { async run(model, inp) { aiCalls++; return { choices: [{ message: { content: JSON.stringify({ headline: "Mock", grade: "B", summary: "s", went_well: ["a"], improve: [{ title: "t", when: "1:00", evidence: "e", advice: "x", category: "deaths" }, { title: "u", when: "2:00", evidence: "e2", advice: "y", category: "farming" }, { title: "v", when: "3:00", evidence: "e3", advice: "z", category: "itemization" }], next_game_focus: "f" }) } }], usage: { prompt_tokens: 3000, completion_tokens: 1500, neurons: 230 } }; } };
+let aiCalls = 0, unreadablesLeft = 0;
+const goodReview = JSON.stringify({ headline: "Mock", grade: "B", summary: "s", went_well: ["a"], improve: [{ title: "t", when: "1:00", evidence: "e", advice: "x", category: "deaths" }, { title: "u", when: "2:00", evidence: "e2", advice: "y", category: "farming" }, { title: "v", when: "3:00", evidence: "e3", advice: "z", category: "itemization" }], next_game_focus: "f" });
+const AI = { async run(model, inp) {
+  aiCalls++;
+  if (unreadablesLeft > 0) {
+    unreadablesLeft--;
+    return { choices: [{ message: { content: "!".repeat(80) } }], usage: { prompt_tokens: 100, completion_tokens: 20, neurons: 40 } };
+  }
+  return { choices: [{ message: { content: goodReview } }], usage: { prompt_tokens: 3000, completion_tokens: 1500, neurons: 230 } };
+} };
 const env = { DB: D1, AI, SESSION_KEY: "k", ADMIN_SECRET: "adm" };
 // OpenDota as seen from the Worker: per-match canned answers, otherwise 429 (like the real shared Worker IPs)
 const OD = {}; let odCalls = 0; const realFetch = globalThis.fetch;
@@ -163,3 +171,21 @@ for (const mid of [9077774232, 9076510102, 9074992054]) {
     "findings", rf && (rf.verified_findings || []).length);
   if (rf && rf.verified_findings) for (const line of rf.verified_findings) console.log("  -", line);
 }
+
+// ---- unreadable output: one reserved retry, no extra daily review slot ----
+const cntBefore = (await call("/api/admin", { headers: { authorization: "Bearer adm" } }))[1].budget.count;
+unreadablesLeft = 1;
+const retryM = JSON.parse(JSON.stringify(m1)); retryM.match_id = 8801;
+retryM.players.find((p) => p.account_id === aid).account_id = 88001;
+const beforeRetry = aiCalls;
+const [rst, rbody] = await post({ account_id: 88001, match_id: 8801, match: retryM }, { ip: "4.4.4.4" });
+const cntAfter = (await call("/api/admin", { headers: { authorization: "Bearer adm" } }))[1].budget.count;
+console.log("unreadable retry", rst, rbody.analysis && rbody.analysis.status, "calls", aiCalls - beforeRetry, "count+", cntAfter - cntBefore, rbody.error);
+
+unreadablesLeft = 2;
+const failM = JSON.parse(JSON.stringify(m1)); failM.match_id = 8802;
+failM.players.find((p) => p.account_id === aid).account_id = 88002;
+const beforeFail = aiCalls;
+const [fst, fbody] = await post({ account_id: 88002, match_id: 8802, match: failM }, { ip: "5.5.5.5" });
+console.log("unreadable twice", fst, !!(fbody.error && fbody.error.includes("unreadable")), "calls", aiCalls - beforeFail);
+

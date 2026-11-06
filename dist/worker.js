@@ -1345,19 +1345,23 @@ async function budgetState(env) {
   return { neurons: Math.round(neurons), count, exhausted, limit_neurons: CFG.DAILY_NEURONS, limit_count: CFG.DAILY_ANALYSES, forced: forced > now() };
 }
 var BUDGET_MSG = "Today's free AI budget is used up (this site runs on a free daily allowance). Reviews resume after 00:00 UTC. Cached reviews still work.";
-async function runAI(env, facts) {
-  const d = day();
-  if ((await budgetState(env)).exhausted) throw new HttpError(429, BUDGET_MSG, { budget: true });
-  await bump(env, `ai:neu:${d}`, CFG.RESERVE_NEURONS, endOfDay() + 86400);
-  const cnt = await bump(env, `ai:cnt:${d}`, 1, endOfDay() + 86400);
-  if (cnt > CFG.DAILY_ANALYSES) {
-    await bump(env, `ai:neu:${d}`, -CFG.RESERVE_NEURONS, endOfDay());
-    await bump(env, `ai:cnt:${d}`, -1, endOfDay());
-    throw new HttpError(429, BUDGET_MSG, { budget: true });
-  }
-  let out;
+async function canReserveNeurons(env) {
+  const b = await budgetState(env);
+  return !b.forced && b.neurons + CFG.RESERVE_NEURONS <= CFG.DAILY_NEURONS;
+}
+function modelUsage(out) {
+  const usage = out && out.usage || {};
+  const inTok = usage.prompt_tokens || 0, outTok = usage.completion_tokens || 0;
+  const neurons = typeof usage.neurons === "number" ? usage.neurons : (inTok * 0.35 + outTok * 0.75) / 1e6 / 0.011 * 1e3;
+  return { inTok, outTok, neurons };
+}
+function modelText(out) {
+  let text = out && out.choices && out.choices[0] && out.choices[0].message ? out.choices[0].message.content : out && out.response;
+  return typeof text === "string" ? text : JSON.stringify(text || "");
+}
+async function callModel(env, facts) {
   try {
-    out = await env.AI.run(CFG.MODEL, {
+    return await env.AI.run(CFG.MODEL, {
       messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: userPrompt(facts) }],
       max_tokens: 4e3,
       temperature: 0.4
@@ -1367,15 +1371,52 @@ async function runAI(env, facts) {
     if (/3036|daily free allocation/i.test(msg)) await env.DB.prepare("INSERT OR REPLACE INTO counters(k,v,exp) VALUES('ai:force_exhausted',?1,?1)").bind(endOfDay()).run();
     throw new HttpError(502, "The AI model failed: " + msg.slice(0, 200));
   }
-  const usage = out && out.usage || {};
-  const inTok = usage.prompt_tokens || 0, outTok = usage.completion_tokens || 0;
-  const neurons = typeof usage.neurons === "number" ? usage.neurons : (inTok * 0.35 + outTok * 0.75) / 1e6 / 0.011 * 1e3;
-  await bump(env, `ai:neu:${d}`, neurons - CFG.RESERVE_NEURONS, endOfDay() + 86400);
-  let text = out && out.choices && out.choices[0] && out.choices[0].message ? out.choices[0].message.content : out && out.response;
-  if (typeof text !== "string") text = JSON.stringify(text || "");
-  const parsed = parseReview(text);
+}
+async function reserveAI(env, { count } = { count: true }) {
+  const d = day();
+  if (count) {
+    if ((await budgetState(env)).exhausted) throw new HttpError(429, BUDGET_MSG, { budget: true });
+  } else if (!await canReserveNeurons(env)) {
+    return false;
+  }
+  await bump(env, `ai:neu:${d}`, CFG.RESERVE_NEURONS, endOfDay() + 86400);
+  if (count) {
+    const cnt = await bump(env, `ai:cnt:${d}`, 1, endOfDay() + 86400);
+    if (cnt > CFG.DAILY_ANALYSES) {
+      await bump(env, `ai:neu:${d}`, -CFG.RESERVE_NEURONS, endOfDay());
+      await bump(env, `ai:cnt:${d}`, -1, endOfDay());
+      throw new HttpError(429, BUDGET_MSG, { budget: true });
+    }
+  }
+  return true;
+}
+async function settleAI(env, neurons) {
+  await bump(env, `ai:neu:${day()}`, neurons - CFG.RESERVE_NEURONS, endOfDay() + 86400);
+}
+async function runAI(env, facts) {
+  await reserveAI(env, { count: true });
+  let out;
+  try {
+    out = await callModel(env, facts);
+  } catch (e) {
+    throw e;
+  }
+  let used = modelUsage(out);
+  await settleAI(env, used.neurons);
+  let parsed = parseReview(modelText(out));
+  if (!usableReview(parsed) && await reserveAI(env, { count: false })) {
+    try {
+      out = await callModel(env, facts);
+    } catch (e) {
+      throw e;
+    }
+    const again = modelUsage(out);
+    await settleAI(env, again.neurons);
+    used = { inTok: used.inTok + again.inTok, outTok: used.outTok + again.outTok, neurons: used.neurons + again.neurons };
+    parsed = parseReview(modelText(out));
+  }
   if (!usableReview(parsed)) throw new HttpError(502, "The AI model returned an unreadable review. Please try again.");
-  return { review: validateReview(parsed, facts), inTok, outTok, neurons };
+  return { review: validateReview(parsed, facts), inTok: used.inTok, outTok: used.outTok, neurons: used.neurons };
 }
 function usableReview(r) {
   if (!r || typeof r !== "object") return false;
