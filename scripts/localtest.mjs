@@ -19,6 +19,8 @@ globalThis.fetch = async (u, o) => { const m = /api\.opendota\.com\/api\/matches
 const call = async (path, opt = {}) => { const r = await W.fetch(new Request("https://x.test" + path, { ...opt, headers: { "content-type": "application/json", "cf-connecting-ip": opt.ip || "1.2.3." + (Math.floor(Math.random() * 250) + 1), ...(opt.headers || {}) } }), env, { waitUntil() {} }); return [r.status, await r.json().catch(() => null)]; };
 const aid = 428953965;
 const m1 = JSON.parse(fs.readFileSync("sample/m1.json", "utf8")), m0 = JSON.parse(fs.readFileSync("sample/m0.json", "utf8")), pop = JSON.parse(fs.readFileSync("sample/pop.json", "utf8"));
+const freshTs = Math.floor(Date.now() / 1000) - 2 * 3600;
+m1.start_time = freshTs; m0.start_time = freshTs;
 const post = (body, extra = {}) => call("/api/analyze", { method: "POST", body: JSON.stringify(body), ...extra });
 console.log("resolve", await call("/api/resolve?q=" + encodeURIComponent("https://steamcommunity.com/profiles/76561198389219693")));
 console.log("resolve match-sized id", await call("/api/resolve?q=9077774232"));
@@ -78,3 +80,50 @@ console.log("recent fields", rec0 && rec0.match_id, rec0 && rec0.hero, rec0 && r
 console.log("recent no secrets", !/neurons|in_tok|out_tok|ADMIN_SECRET|SESSION_KEY|ipHash|cf-connecting|visitor/.test(recStr), "no AI", aiCalls === beforeRecent);
 const recBad = await call("/api/reviews/recent?limit=nope");
 console.log("recent default limit", recBad[0], recBad[1].reviews && recBad[1].reviews.length <= 20);
+
+// ---- teamfight presence + number validation ----
+const { participatedInTeamfight, teamfightPlayer } = await import("../src/facts.js");
+const { validateReview } = await import("../src/validate.js");
+const healOnly = { damage: 0, healing: 240, deaths: 0, killed: {}, ability_uses: {} };
+const dmg = { damage: 400, healing: 10, deaths: 0, killed: {}, ability_uses: {} };
+const blink = { damage: 0, healing: 0, deaths: 0, killed: {}, ability_uses: { queenofpain_blink: 1 } };
+console.log("tf heal-only", participatedInTeamfight(healOnly) === false, "dmg", participatedInTeamfight(dmg) === true, "ability", participatedInTeamfight(blink) === true);
+const fakePlayers = [{ account_id: 1, player_slot: 0 }, { account_id: aid, player_slot: 1 }];
+console.log("tf slot", teamfightPlayer({ players: [healOnly, dmg] }, fakePlayers, fakePlayers[1]) === dmg);
+
+const valFacts = {
+  stats: { kda: "12/12/30", kills: 12, deaths: 12, assists: 30, teamfight_participation_pct: 60, share_of_team_hero_damage_pct: 22 },
+  teamfights: { total: 27, you_participated: 26, kill_participation_pct: 60 },
+  vision: { observers_placed: 2, sentries_placed: 0 },
+  percentiles_vs_same_hero: { hero_damage_per_min: "743 (better than 48% of recent Queen of Pain games)", gold_per_min: "857 (better than 99% of recent Queen of Pain games)" },
+};
+const dirty = {
+  headline: "You got 30 kills and were in 27/27 teamfights",
+  grade: "B",
+  summary: "You dealt 48% of team damage and placed 1 observer.",
+  went_well: ["12/30/12 KDA"],
+  improve: [{ title: "Fight", when: "all", evidence: "present in 27 of 27 teamfights", advice: "join all 27 teamfights", category: "teamfights" }],
+  next_game_focus: "Place more than 1 observer",
+};
+const cleaned = validateReview(dirty, valFacts);
+console.log("val headline", cleaned.headline);
+console.log("val summary", cleaned.summary);
+console.log("val well", cleaned.went_well[0]);
+console.log("val evidence", cleaned.improve[0].evidence);
+console.log("val advice", cleaned.improve[0].advice);
+console.log("val focus", cleaned.next_game_focus);
+console.log("val checks",
+  cleaned.headline.includes("30 assists") && cleaned.headline.includes("26/27") &&
+  cleaned.summary.includes("the 48th percentile") && cleaned.summary.includes("2 observers") &&
+  cleaned.went_well[0].includes("12/12/30") &&
+  cleaned.improve[0].evidence.includes("26 of 27") &&
+  cleaned.improve[0].advice.includes("26 of 27") &&
+  cleaned.next_game_focus.includes("2 observers"));
+
+const realPath = "/tmp/m9077774232.json";
+if (fs.existsSync(realPath)) {
+  const real = JSON.parse(fs.readFileSync(realPath, "utf8"));
+  const rf = buildFacts(real, 88367668, null);
+  console.log("real qop kda", rf.stats.kda, "tf", rf.teamfights, "obs", rf.vision && rf.vision.observers_placed, "findings", (rf.verified_findings || []).length);
+  console.log("real qop presence", rf.teamfights && rf.teamfights.you_participated + "/" + rf.teamfights.total, "kill part", rf.stats.teamfight_participation_pct);
+}

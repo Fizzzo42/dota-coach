@@ -5,3 +5,4 @@ scratch/
 logs/
 deploy/step_*.js
 src/ui.gen.html
+RELAY_SECRET.txt

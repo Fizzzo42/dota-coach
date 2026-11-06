@@ -65,6 +65,42 @@ function mapSide(x, y, radiant) {
 }
 const KEY_ITEM_MIN_COST = 1000;
 const IGNORE_ITEMS = new Set(["tpscroll", "ward_observer", "ward_sentry", "ward_dispenser", "smoke_of_deceit", "dust", "tango", "clarity", "flask", "enchanted_mango", "faerie_fire", "branches", "blood_grenade", "famango", "tome_of_knowledge", "cheese", "aegis", "refresher_shard"]);
+const KEY_ACTIVES = ["black_king_bar", "satanic", "glimmer_cape", "force_staff", "hurricane_pike", "lotus_orb", "aeon_disk", "ghost", "ethereal_blade", "cyclone", "wind_waker", "sheepstick", "orchid", "bloodthorn", "crimson_guard", "pipe", "solar_crest", "holy_locket"];
+const POWER_RUNES = { 0: "Double Damage", 1: "Haste", 2: "Illusion", 3: "Invisibility", 4: "Regeneration", 6: "Arcane", 9: "Shield" };
+
+// OpenDota teamfights.players[i] lines up with match.players[i] (slot order 0-4, 128-132).
+export function teamfightPlayer(tf, players, me) {
+  const list = tf && Array.isArray(tf.players) ? tf.players : [];
+  if (!list.length || !me) return null;
+  if (list.length === players.length) {
+    const i = players.indexOf(me);
+    if (i >= 0) return list[i] || null;
+    const j = players.findIndex((p) => p && (Number(p.account_id) === Number(me.account_id) || p.player_slot === me.player_slot));
+    if (j >= 0) return list[j] || null;
+  }
+  const sorted = [...players].sort((a, b) => (a.player_slot || 0) - (b.player_slot || 0));
+  const i = sorted.indexOf(me);
+  return i >= 0 ? list[i] || null : null;
+}
+
+// Healing/lifesteal alone is NOT participation (Queen of Pain showed heal in 27/27 fights).
+export function participatedInTeamfight(tp) {
+  if (!tp || typeof tp !== "object") return false;
+  if ((Number(tp.damage) || 0) > 0) return true;
+  if ((Number(tp.deaths) || 0) > 0) return true;
+  const killed = tp.killed;
+  if (killed && typeof killed === "object" && Object.keys(killed).length > 0) return true;
+  const uses = tp.ability_uses;
+  if (uses && typeof uses === "object" && Object.keys(uses).length > 0) return true;
+  return false;
+}
+
+function countPowerRunes(p) {
+  const r = p && p.runes && typeof p.runes === "object" ? p.runes : {};
+  let n = 0;
+  for (const k of Object.keys(POWER_RUNES)) n += Number(r[k]) || 0;
+  return n;
+}
 
 export function buildFacts(match, accountId, popularity) {
   const players = Array.isArray(match.players) ? match.players : [];
@@ -97,7 +133,8 @@ export function buildFacts(match, accountId, popularity) {
       abandoned: me.leaver_status > 1 ? true : undefined,
     },
     stats: {
-      kda: `${me.kills}/${me.deaths}/${me.assists}`, level: me.level, net_worth: me.net_worth,
+      kda: `${me.kills}/${me.deaths}/${me.assists}`, kills: me.kills, deaths: me.deaths, assists: me.assists,
+      level: me.level, net_worth: me.net_worth, unspent_gold_at_end: me.gold,
       gpm: me.gold_per_min, xpm: me.xp_per_min, last_hits: me.last_hits, denies: me.denies,
       hero_damage: me.hero_damage, tower_damage: me.tower_damage, hero_healing: me.hero_healing || undefined,
       stun_seconds: me.stuns != null ? r1(me.stuns) : undefined,
@@ -203,25 +240,29 @@ export function buildFacts(match, accountId, popularity) {
       for (const [k, v] of Object.entries(me.ability_uses)) { const sk = safeKey(k); if (sk && ABILITY_KEYS[sk] && h.k && sk.startsWith(h.k + "_")) au[ABILITY_KEYS[sk]] = v; }
       F.ability_casts = au;
     }
-    // vision
-    if (pos >= 4 || (me.obs_placed || 0) + (me.sen_placed || 0) > 3) {
+    // vision (always include counts so the model cannot invent a ward number)
+    {
       const obsLife = [];
       const left = {}; for (const l of me.obs_left_log || []) left[l.ehandle] = l.time;
       for (const o of me.obs_log || []) if (left[o.ehandle] != null) obsLife.push(left[o.ehandle] - o.time);
+      const detailed = pos >= 4 || (me.obs_placed || 0) + (me.sen_placed || 0) > 3;
       F.vision = {
-        observers_placed: me.obs_placed, sentries_placed: me.sen_placed, observers_bought: wardsBought.observer, sentries_bought: wardsBought.sentry,
-        enemy_observers_dewarded: me.observer_kills, enemy_sentries_dewarded: me.sentry_kills,
-        first_observer: me.obs_log && me.obs_log[0] ? mmss(me.obs_log[0].time) : "none",
-        avg_observer_lifetime: obsLife.length ? mmss(obsLife.reduce((a, b) => a + b, 0) / obsLife.length) + " (max 6:00)" : undefined,
-        observers_by_10min_window: windowCount((me.obs_log || []).map((o) => o.time), dur),
-        smokes_used: (me.item_uses && me.item_uses.smoke_of_deceit) || 0,
-        team_observers_placed: allies.reduce((s, p) => s + (p.obs_placed || 0), 0),
-        enemy_team_observers_placed: enemies.reduce((s, p) => s + (p.obs_placed || 0), 0),
+        observers_placed: me.obs_placed || 0, sentries_placed: me.sen_placed || 0, observers_bought: wardsBought.observer, sentries_bought: wardsBought.sentry,
       };
+      if (detailed) {
+        Object.assign(F.vision, {
+          enemy_observers_dewarded: me.observer_kills, enemy_sentries_dewarded: me.sentry_kills,
+          first_observer: me.obs_log && me.obs_log[0] ? mmss(me.obs_log[0].time) : "none",
+          avg_observer_lifetime: obsLife.length ? mmss(obsLife.reduce((a, b) => a + b, 0) / obsLife.length) + " (max 6:00)" : undefined,
+          observers_by_10min_window: windowCount((me.obs_log || []).map((o) => o.time), dur),
+          smokes_used: (me.item_uses && me.item_uses.smoke_of_deceit) || 0,
+          team_observers_placed: allies.reduce((s, p) => s + (p.obs_placed || 0), 0),
+          enemy_team_observers_placed: enemies.reduce((s, p) => s + (p.obs_placed || 0), 0),
+        });
+      }
     }
     // deaths with context
     const tfs = Array.isArray(match.teamfights) ? match.teamfights : [];
-    const myIdx = players.indexOf(me);
     const deaths = (me.deaths_log || []).slice(0, 25).map((d) => {
       const tf = tfs.find((t) => d.time >= t.start - 3 && d.time <= t.end + 3);
       const e = { time: mmss(d.time), killed_by: unitName(d.key), gold_lost: d.gold_lost, respawn_seconds: d.time_dead };
@@ -231,7 +272,7 @@ export function buildFacts(match, accountId, popularity) {
         let ad = 0, ed = 0;
         tf.players.forEach((tp, i) => { if (!players[i]) return; if (isRad(players[i]) === rad) ad += tp.deaths || 0; else ed += tp.deaths || 0; });
         e.context = `teamfight ${mmss(tf.start)}-${mmss(tf.end)}: your team lost ${ad} heroes, enemy lost ${ed}`;
-        const dp = tf.players[myIdx] && tf.players[myIdx].deaths_pos;
+        const dp = (teamfightPlayer(tf, players, me) || {}).deaths_pos;
         if (dp) { for (const [x, ys] of Object.entries(dp)) { for (const y of Object.keys(ys)) { const s = mapSide(+x, +y, rad); if (s) e.where = s; } } }
       } else e.context = "not during a teamfight (picked off or solo)";
       if (d.time < 600) e.phase = "laning";
@@ -244,11 +285,26 @@ export function buildFacts(match, accountId, popularity) {
       let part = 0, won = 0, partWon = 0;
       for (const tf of tfs) {
         let ad = 0, ed = 0; tf.players.forEach((tp, i) => { if (!players[i]) return; if (isRad(players[i]) === rad) ad += tp.deaths || 0; else ed += tp.deaths || 0; });
-        const tp = tf.players[myIdx]; const inF = tp && ((tp.damage || 0) > 0 || (tp.healing || 0) > 0 || (tp.deaths || 0) > 0 || Object.keys(tp.ability_uses || {}).length);
+        const tp = teamfightPlayer(tf, players, me);
+        const inF = participatedInTeamfight(tp);
         const w = ed > ad; if (w) won++; if (inF) { part++; if (w) partWon++; }
       }
-      F.teamfights = { total: tfs.length, you_participated: part, team_won_overall: won, won_when_you_were_there: partWon };
+      F.teamfights = {
+        total: tfs.length, you_participated: part, team_won_overall: won, won_when_you_were_there: partWon,
+        kill_participation_pct: me.teamfight_participation != null ? pct(me.teamfight_participation) : undefined,
+        presence_rule: "counted if you dealt damage, died, got a kill, or used an ability; healing or lifesteal alone does not count",
+      };
     }
+    // key actives: bought vs used vs deaths afterwards (OpenDota has no inventory-at-death snapshot)
+    const keyItems = [];
+    for (const k of KEY_ACTIVES) {
+      const bought = (me.purchase_log || []).find((it) => it.key === k);
+      if (!bought) continue;
+      const uses = (me.item_uses && (me.item_uses[k] || 0)) || 0;
+      const deathsAfter = (me.deaths_log || []).filter((d) => d.time > bought.time).length;
+      keyItems.push({ item: itemName(k), bought_at: mmss(bought.time), uses, deaths_after_purchase: deathsAfter });
+    }
+    if (keyItems.length) F.key_item_use = keyItems;
     // runes
     if (me.runes) {
       const r = {}; for (const [k, v] of Object.entries(me.runes)) r[RUNES[k] || `rune ${k}`] = v;
@@ -279,6 +335,46 @@ export function buildFacts(match, accountId, popularity) {
     const top = (obj, n) => Object.entries(obj || {}).sort((a, b) => b[1] - a[1]).map(([id]) => itemById(Number(id))).filter((k) => k && !IGNORE_ITEMS.has(k)).slice(0, n).map(itemName);
     F.popular_items_on_this_hero = { early: top(popularity.early_game_items, 6), mid: top(popularity.mid_game_items, 8), late: top(popularity.late_game_items, 8) };
   }
+
+  const findings = [];
+  findings.push(`Your K/D/A was ${me.kills}/${me.deaths}/${me.assists}.`);
+  if (F.stats.share_of_team_hero_damage_pct != null) findings.push(`You dealt ${F.stats.share_of_team_hero_damage_pct}% of your team's hero damage.`);
+  if (F.teamfights) {
+    findings.push(`You were present in ${F.teamfights.you_participated} of ${F.teamfights.total} recorded teamfights (dealt damage, died, got a kill, or used an ability; healing alone does not count).`);
+    if (F.teamfights.kill_participation_pct != null) findings.push(`Kill participation was ${F.teamfights.kill_participation_pct}% (your kills + assists, divided by your team's kills). This is not the same as teamfight presence.`);
+  } else if (me.teamfight_participation != null) {
+    findings.push(`Kill participation was ${pct(me.teamfight_participation)}% (your kills + assists, divided by your team's kills).`);
+  }
+  if (F.vision) {
+    findings.push(`You placed ${F.vision.observers_placed || 0} observer${(F.vision.observers_placed||0)===1?"":"s"} and ${F.vision.sentries_placed || 0} sentr${(F.vision.sentries_placed||0)===1?"y":"ies"} (bought ${F.vision.observers_bought || 0} observer${(F.vision.observers_bought||0)===1?"":"s"} and ${F.vision.sentries_bought || 0} sentr${(F.vision.sentries_bought||0)===1?"y":"ies"}).`);
+  }
+  if ((me.gold || 0) >= 2000) findings.push(`You ended the game with ${me.gold} unspent gold.`);
+  if (bp.length) findings.push(`At the end of the game your backpack held: ${bp.join(", ")}. OpenDota does not record whether those items sat in the backpack during earlier deaths.`);
+  for (const it of F.key_item_use || []) {
+    if (it.uses === 0 && it.deaths_after_purchase > 0) {
+      findings.push(`You bought ${it.item} at ${it.bought_at}, used it 0 times, and died ${it.deaths_after_purchase} times after buying it.`);
+    } else if (it.item === "Black King Bar" && it.deaths_after_purchase > it.uses) {
+      findings.push(`You bought ${it.item} at ${it.bought_at}, used it ${it.uses} times, and died ${it.deaths_after_purchase} times after buying it.`);
+    }
+  }
+  if (parsed) {
+    const myPower = countPowerRunes(me);
+    const enemyPower = enemies.reduce((s, p) => s + countPowerRunes(p), 0);
+    const laneOpp = enemies.filter((p) => p.lane === me.lane && me.lane);
+    const lanePower = laneOpp.reduce((s, p) => s + countPowerRunes(p), 0);
+    const mine = {};
+    for (const [k, name] of Object.entries(POWER_RUNES)) { const n = me.runes && me.runes[k]; if (n) mine[name] = n; }
+    if (myPower || enemyPower) {
+      F.power_runes = { you: myPower, enemy_team: enemyPower, lane_opponents: laneOpp.length ? lanePower : undefined, yours_by_type: Object.keys(mine).length ? mine : undefined };
+      findings.push(`Power runes: you took ${myPower}, the enemy team took ${enemyPower}${laneOpp.length ? `, your lane opponent(s) took ${lanePower}` : ""}.`);
+      if (laneOpp.length && lanePower >= myPower + 2) findings.push(`You lost the power-rune contest in your lane (${lanePower} for them, ${myPower} for you).`);
+    }
+  }
+  if (F.percentiles_vs_same_hero) {
+    const bits = Object.entries(F.percentiles_vs_same_hero).slice(0, 8).map(([k, v]) => `${k.replace(/_/g, " ")}: ${v}`);
+    if (bits.length) findings.push("Hero percentiles (say 'Nth percentile' or 'better than N% of games on this hero', never 'N% of team damage'): " + bits.join("; ") + ".");
+  }
+  if (findings.length) F.verified_findings = findings;
   return F;
 }
 function windowCount(times, dur) {

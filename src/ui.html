@@ -21,6 +21,10 @@
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
+:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+.skip{position:absolute;left:12px;top:-48px;z-index:80;padding:8px 12px;border-radius:10px;background:var(--ink);color:var(--bg);font-weight:700}
+.skip:focus{top:12px}
+.tip{cursor:help;border-bottom:1px dotted rgba(142,137,170,.55)}
 body{margin:0;min-height:100vh;color:var(--ink);font:15px/1.55 var(--body);background:
   radial-gradient(900px 520px at 88% -8%,rgba(255,93,58,.16),transparent 62%),
   radial-gradient(800px 520px at -6% 4%,rgba(154,123,255,.15),transparent 60%),
@@ -299,6 +303,7 @@ footer{margin-top:40px;color:var(--mute);font-size:12.5px;line-height:1.7;border
 </style>
 </head>
 <body>
+<a class="skip" href="#view">Skip to content</a>
 <div class="wrap">
 <header class="top"><a class="logo" href="/" data-go><svg viewBox="0 0 64 64"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff5d3a"/><stop offset="1" stop-color="#ffb84d"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="#1a1628"/><path d="M14 48 L32 12 L50 48 Z" fill="none" stroke="url(#lg)" stroke-width="6" stroke-linejoin="round"/><circle cx="32" cy="38" r="5" fill="#ffb84d"/></svg><span><b>DOTA <i>COACH</i></b><small>Analyse. Fix. Climb.</small></span></a>
 <form class="search" id="sf"><div class="sfield"><input id="q" placeholder="Name, Friend ID, Steam link or match ID" autocomplete="off" maxlength="200" aria-label="Find player" aria-autocomplete="list" aria-controls="qhits"><div class="hits" id="qhits" hidden></div></div><button id="sb" aria-label="Find">Find</button></form></header>
@@ -861,7 +866,7 @@ async function playerView(aid){
   const themes={};for(const r of revs)for(const x of r.improve||[]){const c=catOf(x);if(c)themes[c]=(themes[c]||0)+1}
   const themeL=Object.entries(themes).sort((a,b)=>b[1]-a[1]).slice(0,5),tmax=themeL.length?themeL[0][1]:1;
   const lastRev=revs[0];
-  view.innerHTML=`<section class="card fade"><div class="phead">${d.avatar?`<img class="av" src="${esc(d.avatar)}" alt="">`:`<div class="av"></div>`}<div class="grow"><h2>${esc(d.name||"Player "+aid)}</h2>
+  view.innerHTML=`<section class="card fade"><div class="phead">${d.avatar?`<img class="av" src="${esc(d.avatar)}" alt="">`:`<div class="av" role="img" aria-label="No avatar"></div>`}<div class="grow"><h2>${esc(d.name||"Player "+aid)}</h2>
     <div style="margin-top:8px">${medal(d.rank_tier)}${d.leaderboard?`<span class="pill">#${+d.leaderboard}</span>`:""}<span class="pill">ID ${aid}</span><a class="pill" href="https://www.opendota.com/players/${aid}" target="_blank" rel="noopener">OpenDota ↗</a></div></div>
     <div class="row"><button class="ghost sm" id="watch" title="Automatically review your newest game when you open this page">${auto?"✓ Auto-review on":"⟳ Auto-review new games"}</button><button class="ghost sm" id="share">Share</button></div></div>
     ${R.length?`<div class="kpis">
@@ -994,6 +999,28 @@ function review(aid,mid,onState){
   })();
 }
 // ---------- match analysis helpers ----------
+// Keep in sync with src/facts.js participatedInTeamfight / teamfightPlayer.
+// Healing/lifesteal alone is not presence (it produced fake 27/27 scores).
+function teamfightPlayer(tf,players,me){
+  const list=tf&&Array.isArray(tf.players)?tf.players:[];
+  if(!list.length||!me)return null;
+  if(list.length===players.length){
+    const i=players.indexOf(me); if(i>=0)return list[i]||null;
+    const j=players.findIndex(p=>p&&(p.account_id===me.account_id||p.player_slot===me.player_slot));
+    if(j>=0)return list[j]||null;
+  }
+  const sorted=[...players].sort((a,b)=>(a.player_slot||0)-(b.player_slot||0));
+  const i=sorted.indexOf(me);
+  return i>=0?list[i]||null:null;
+}
+function inTeamfight(tp){
+  if(!tp||typeof tp!=="object")return false;
+  if((tp.damage||0)>0)return true;
+  if((tp.deaths||0)>0)return true;
+  if(tp.killed&&typeof tp.killed==="object"&&Object.keys(tp.killed).length)return true;
+  if(tp.ability_uses&&typeof tp.ability_uses==="object"&&Object.keys(tp.ability_uses).length)return true;
+  return false;
+}
 function estimatePos(p,team){
   if(p.position_est>=1&&p.position_est<=5)return p.position_est;
   if(p.lane_role===2)return 2;
@@ -1029,7 +1056,8 @@ function computeChecks(match,me,ctx){
   if(b.hero_damage_per_min&&b.hero_damage_per_min.pct!=null&&(core||pos===4)){const p=Math.round(b.hero_damage_per_min.pct*100);
     add({k:"dmg",n:"Hero damage",st:p>=50?"good":p>=25?"ok":"bad",sev:(45-p)/12,val:fmtK(me.hero_damage||0),d:`Better than ${p}% of ${heroN(me.hero_id)} games${ctx.dmgShare!=null?` · ${ctx.dmgShare}% of your team's hero damage`:""}.`,fx:"Arrive at fights earlier and stay in hitting range. Keep your BKB or defensive item ready so you can keep hitting."});}
   if(parsed&&me.teamfight_participation!=null){const tp=Math.round(me.teamfight_participation*100);
-    add({k:"tf",n:"Fight participation",st:tp>=65?"good":tp>=45?"ok":"bad",sev:(60-tp)/10,val:tp+"%",d:`You were involved in ${tp}% of your team's kills and deaths${ctx.tf?` · present in ${ctx.tf.part} of ${ctx.tf.total} teamfights`:""}.`,fx:core?"When your team groups for an objective, join with a TP instead of farming the far side of the map.":"Stay near your cores from minute 10 on. Your spells matter more in fights than your farm."});}
+    const joined=ctx.tf?` You were present in ${ctx.tf.part} of ${ctx.tf.total} recorded teamfights (you dealt damage, died, got a kill, or used an ability; lifesteal alone does not count).`:"";
+    add({k:"tf",n:"Kill participation",st:tp>=65?"good":tp>=45?"ok":"bad",sev:(60-tp)/10,val:tp+"%",d:`You scored a kill or assist on ${tp}% of your team's kills (${me.kills} kills + ${me.assists} assists).${joined} These are two different numbers.`,fx:core?"When your team groups for an objective, join with a TP instead of farming the far side of the map.":"Stay near your cores from minute 10 on. Your spells matter more in fights than your farm."});}
   if(parsed&&pos>=4){const per10=(me.obs_placed||0)/(mins/10);
     add({k:"wards",n:"Vision",st:per10>=2.5?"good":per10>=1.5?"ok":"bad",sev:(2.5-per10)*2,val:`${me.obs_placed||0} obs · ${me.sen_placed||0} sen`,d:`${r1(per10)} observers per 10 minutes, ${me.observer_kills||0} enemy wards removed${ctx.firstObs!=null?`, first observer at ${mmss(ctx.firstObs)}`:""}.`,fx:"Keep observers on cooldown and place them on the side of the map where your team plays next, before the fight starts, not during it."});
     if(dur>1500)add({k:"stack",n:"Stacks",st:(me.camps_stacked||0)>=4?"good":(me.camps_stacked||0)>=2?"ok":"bad",sev:(4-(me.camps_stacked||0))/2,val:(me.camps_stacked||0)+" stacks",d:`${me.camps_stacked||0} camps stacked.`,fx:"Pull aggro on a camp at x:53 so it respawns at x:00. Each stack gives your core free farm."});}
@@ -1059,8 +1087,8 @@ async function matchView(aid,mid){
   const laneMates=parsed&&me.lane?allies.filter(p=>p!==me&&p.lane===me.lane):[],laneOpp=parsed&&me.lane?enemies.filter(p=>p.lane===me.lane):[];
   const g10=p=>at(nwT(p),10)||0;
   const laneDiff=laneOpp.length?[me,...laneMates].reduce((s,p)=>s+g10(p),0)-laneOpp.reduce((s,p)=>s+g10(p),0):0;
-  const tfs=Array.isArray(match.teamfights)?match.teamfights:[],myIdx=P.indexOf(me);
-  const tfInfo=tfs.map(tf=>{let ad=0,ed=0;tf.players.forEach((tp,i)=>{if(!P[i])return;if(isRad(P[i])===rad)ad+=tp.deaths||0;else ed+=tp.deaths||0});const tp=tf.players[myIdx]||{};const inF=(tp.damage||0)>0||(tp.healing||0)>0||(tp.deaths||0)>0||Object.keys(tp.ability_uses||{}).length>0;return{tf,ad,ed,won:ed>ad,inF,tp}});
+  const tfs=Array.isArray(match.teamfights)?match.teamfights:[];
+  const tfInfo=tfs.map(tf=>{let ad=0,ed=0;(tf.players||[]).forEach((tp,i)=>{if(!P[i])return;if(isRad(P[i])===rad)ad+=tp.deaths||0;else ed+=tp.deaths||0});const tp=teamfightPlayer(tf,P,me)||{};const inF=inTeamfight(tp);return{tf,ad,ed,won:ed>ad,inF,tp}});
   const keyBuys=[];const seenB={};for(const it of me.purchase_log||[]){const k=it.key;if(!k||seenB[k]||/^recipe_|ward|tango|clarity|flask|mango|faerie|branches|smoke|dust|tpscroll|tome|cheese|aegis|blood_grenade|refresher_shard|famango/.test(k))continue;seenB[k]=1;if(it.time>0&&(itemCost(k)>=1000||/boots|treads|phase|tranquil|arcane|wand|bracer|wraith|null_talisman|soul_ring|bottle/.test(k)))keyBuys.push(it)}
   const firstBig=keyBuys.find(it=>itemCost(it.key)>=2000&&!/boots|treads|phase|tranquil|arcane/.test(it.key));
   const deaths=me.deaths_log||[];
@@ -1070,25 +1098,30 @@ async function matchView(aid,mid){
   const ctx={pos,laneMates,laneOpp,laneDiff,early:deaths.filter(x=>x.time<600).length,tf:tfs.length?{total:tfs.length,part:tfInfo.filter(x=>x.inF).length}:null,firstObs:me.obs_log&&me.obs_log[0]?me.obs_log[0].time:null,firstBig,deathsNoBB:lateNoBB,lost:!win,dmgShare:Math.round((me.hero_damage||0)/teamDmg*100)};
   const checks=computeChecks(match,me,ctx);
   const tab=(location.hash||"").slice(1)||"coach";
-  const st=(v,l)=>`<div class="kpi"><span>${l}</span><b style="font-size:20px">${v}</b></div>`;
+  const st=(v,l,tip)=>`<div class="kpi"${tip?` title="${esc(tip)}"`:""}><span class="${tip?"tip":""}">${l}</span><b style="font-size:20px">${v}</b></div>`;
   const tf=ctx.tf;
-  view.innerHTML=back+`<section class="card fade"><div class="mh"><img class="port" src="${heroImg(hid)}" alt=""><div class="grow"><h2>${esc(heroN(hid))}<span class="res-tag ${win?"w":"l"}">${win?"VICTORY":"DEFEAT"}</span></h2>
+  view.innerHTML=back+`<section class="card fade"><div class="mh"><img class="port" src="${heroImg(hid)}" alt="${esc(heroN(hid))}"><div class="grow"><h2>${esc(heroN(hid))}<span class="res-tag ${win?"w":"l"}">${win?"VICTORY":"DEFEAT"}</span></h2>
    <div class="muted small" style="margin-top:6px">${esc(POS[pos])}${me.position_est?"":" (estimated)"} · ${rad?"Radiant":"Dire"} · ${esc(MODES[match.game_mode]||"")} ${esc(LOBBY[match.lobby_type]||"")} · ${mmss(dur)} · ${ago(match.start_time)} · <a href="https://www.opendota.com/matches/${mid}" target="_blank" rel="noopener">${mid} ↗</a></div>
    <div style="margin-top:8px">${medal(me.rank_tier)}${parsed?`<span class="pill" style="color:var(--mint)">✓ Replay parsed</span>`:`<span class="pill" style="color:var(--sky)">Basic stats · replay not parsed</span>`}</div></div><button class="ghost sm" id="share">Share</button></div>
-   <div class="statrow">${st(`${me.kills}/${me.deaths}/${me.assists}`,"K / D / A")}${st(me.gold_per_min,"GPM")}${st(me.xp_per_min,"XPM")}${st(`${me.last_hits}<span class="muted" style="font-size:14px">/${me.denies}</span>`,"LH / DN")}${st(fmtK(me.hero_damage||0),"Hero damage")}${st(fmtK(me.net_worth||0),"Net worth")}</div>
-   <div class="items" style="margin-top:14px">${[0,1,2,3,4,5].map(i=>itemTile(itemKey(me["item_"+i]))).join("")}<span style="width:8px"></span>${[0,1,2].map(i=>itemTile(itemKey(me["backpack_"+i]),"sm")).join("")}${me.item_neutral?`<span style="width:8px"></span>${itemTile(itemKey(me.item_neutral),"sm")}`:""}</div></section>
-  <nav class="tabs" id="tabs">${TABS.map(([k,n])=>`<button data-t="${k}" class="${k===tab?"on":""}">${n}</button>`).join("")}</nav>
+   <div class="statrow">${st(`${me.kills}/${me.deaths}/${me.assists}`,"K / D / A","Kills / deaths / assists in this match")}
+    ${st(me.gold_per_min,"GPM","Gold per minute: how fast you earned gold, including farm, kills and runes")}
+    ${st(me.xp_per_min,"XPM","Experience per minute: how fast you leveled")}
+    ${st(`${me.last_hits}<span class="muted" style="font-size:14px">/${me.denies}</span>`,"LH / DN","Last hits and denies")}
+    ${st(fmtK(me.hero_damage||0),"Hero damage","Damage you dealt to enemy heroes")}
+    ${st(fmtK(me.net_worth||0),"Net worth","Current gold value of your hero, items included")}</div>
+   <div class="items" style="margin-top:14px">${[0,1,2,3,4,5].map(i=>itemTile(itemKey(me["item_"+i]))).join("")}<span class="tiny muted" style="margin-left:10px">Backpack</span>${[0,1,2].map(i=>itemTile(itemKey(me["backpack_"+i]),"sm")).join("")}${me.item_neutral?`<span class="tiny muted" style="margin-left:8px">Neutral</span>${itemTile(itemKey(me.item_neutral),"sm")}`:""}</div></section>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Match sections">${TABS.map(([k,n])=>`<button type="button" role="tab" id="tab-${k}" aria-controls="pane-${k}" aria-selected="${k===tab}" data-t="${k}" class="${k===tab?"on":""}">${n}</button>`).join("")}</nav>
   <div id="panes">
-   <div class="pane" data-p="coach">
-     <section class="card mpatch" id="thispatch"><h3 class="sec-t">📌 This patch <span class="x muted">Divine / Immortal public games · OpenDota</span></h3><div class="skel" style="height:72px"></div></section>
+   <div class="pane" data-p="coach" role="tabpanel" id="pane-coach" aria-labelledby="tab-coach">
      <div id="aibox"></div>
-     <section class="card"><h3 class="sec-t">⚡ Quick check <span class="x muted">instant, no AI · rules of thumb for ${esc(POS[pos].split(" · ")[1])}</span></h3>${(()=>{const bad=checks.filter(c=>c.st!=="good").sort((a,b)=>(b.st==="bad")-(a.st==="bad")||b.sev-a.sev).slice(0,3);
+     <section class="card"><h3 class="sec-t">⚡ Top things to fix now <span class="x muted">instant, no AI · rules of thumb for ${esc(POS[pos].split(" · ")[1])}</span></h3>${(()=>{const bad=checks.filter(c=>c.st!=="good").sort((a,b)=>(b.st==="bad")-(a.st==="bad")||b.sev-a.sev).slice(0,3);
        return bad.length?`${parsed?"":`<p class="small muted" style="margin:0 0 10px">Basic checks only until the replay is parsed.</p>`}<div class="top3">${bad.map(c=>`<div class="fix"><b>${esc(c.n)} <span class="when">${esc(c.val)}</span></b><div class="ev">${esc(c.d)}</div><div class="ad">→ ${esc(c.fx)}</div></div>`).join("")}</div>`:`<div class="empty">${parsed?"Every quick check looks fine for this game. Nice. The AI review can still find finer points.":"The basic checks (deaths, farm, damage vs other "+esc(heroN(hid))+" players) look fine. Laning, vision, item-timing and fight checks need the parsed replay: request a parse above."}</div>`})()}
-       <p class="tiny muted" style="margin:4px 0 0">See all checks in the Overview tab.</p></section></div>
-   <div class="pane" data-p="overview"><section class="card mpatch" id="thispatch2"><h3 class="sec-t">📌 This patch <span class="x muted">Divine / Immortal public games · OpenDota</span></h3><div class="skel" style="height:72px"></div></section>
-    <div class="grid g2"><section class="card"><h3 class="sec-t">🎯 vs other ${esc(heroN(hid))} players <span class="x muted">percentile</span></h3>${benchBars(me)}<p class="tiny muted" style="margin:8px 0 0">From OpenDota's benchmarks: the share of recent public ${esc(heroN(hid))} games you did better than. 50 = average.</p></section>
+       <p class="tiny muted" style="margin:4px 0 0">See every check in the Overview tab.</p></section>
+     <section class="card mpatch" id="thispatch"><h3 class="sec-t">📌 This patch <span class="x muted">Divine / Immortal public games · OpenDota</span></h3><div class="skel" style="height:72px"></div></section></div>
+   <div class="pane" data-p="overview" role="tabpanel" id="pane-overview" aria-labelledby="tab-overview">
+    <div class="grid g2"><section class="card"><h3 class="sec-t">🎯 vs other ${esc(heroN(hid))} players <span class="x muted" title="Share of recent public games on this hero that you did better than. 50 is average.">percentile</span></h3>${benchBars(me)}<p class="tiny muted" style="margin:8px 0 0">From OpenDota's benchmarks: the share of recent public ${esc(heroN(hid))} games you did better than. 50 = average. This is not the same as "% of your team's damage".</p></section>
      <section class="card"><h3 class="sec-t">✅ All checks</h3>${checks.length?checks.map(c=>`<div class="check ${c.st}"><span class="dotc">${c.st==="good"?"✓":c.st==="ok"?"~":"!"}</span><div><b>${esc(c.n)}</b><div class="d">${esc(c.d)}</div>${c.st!=="good"?`<div class="fx">→ ${esc(c.fx)}</div>`:""}</div><span class="val">${esc(c.val)}</span></div>`).join(""):`<div class="empty">No checks available.</div>`}</section></div></div>
-   <div class="pane" data-p="laning"></div><div class="pane" data-p="economy"></div><div class="pane" data-p="items"></div><div class="pane" data-p="deaths"></div><div class="pane" data-p="vision"></div><div class="pane" data-p="board"></div>
+   <div class="pane" data-p="laning" role="tabpanel" id="pane-laning" aria-labelledby="tab-laning"></div><div class="pane" data-p="economy" role="tabpanel" id="pane-economy" aria-labelledby="tab-economy"></div><div class="pane" data-p="items" role="tabpanel" id="pane-items" aria-labelledby="tab-items"></div><div class="pane" data-p="deaths" role="tabpanel" id="pane-deaths" aria-labelledby="tab-deaths"></div><div class="pane" data-p="vision" role="tabpanel" id="pane-vision" aria-labelledby="tab-vision"></div><div class="pane" data-p="board" role="tabpanel" id="pane-board" aria-labelledby="tab-board"></div>
   </div>`;
   $("#share").onclick=()=>share(`${heroN(hid)} ${win?"win":"loss"} · Dota Coach`);
   const needParse=`<section class="card gate"><div class="ico">⏳</div><h3>This part needs the parsed replay</h3><p>OpenDota hasn't parsed this replay yet, so per-minute data, item timings, deaths and wards aren't available. Request a parse in the Coach tab, it usually takes 1 to 10 minutes.</p></section>`;
@@ -1103,13 +1136,13 @@ async function matchView(aid,mid){
     if(k==="deaths")el.innerHTML=deathsPane(match,me,rad,tfInfo,P,dur);
     if(k==="vision")visionPane(el,match,me,allies,rad,tfInfo);
   };
-  const show=k=>{if(!TABS.some(t=>t[0]===k))k="coach";$$("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===k));$$(".pane").forEach(p=>p.classList.toggle("on",p.dataset.p===k));renderPane(k);const tb=$(`#tabs button[data-t="${k}"]`),tw=$("#tabs");if(tb&&tw)tw.scrollLeft=tb.offsetLeft-tw.clientWidth/2+tb.clientWidth/2;history.replaceState({},"",location.pathname+(k==="coach"?"":"#"+k))};
-  $$("#tabs button").forEach(b=>b.onclick=()=>{show(b.dataset.t);const t=$("#tabs");if(t.getBoundingClientRect().top<0||window.scrollY>t.offsetTop)window.scrollTo({top:t.offsetTop-70,behavior:"smooth"})});
+  const show=k=>{if(!TABS.some(t=>t[0]===k))k="coach";$$("#tabs button").forEach(b=>{const on=b.dataset.t===k;b.classList.toggle("on",on);b.setAttribute("aria-selected",on?"true":"false");b.tabIndex=on?0:-1});$$(".pane").forEach(p=>p.classList.toggle("on",p.dataset.p===k));renderPane(k);const tb=$(`#tabs button[data-t="${k}"]`),tw=$("#tabs");if(tb&&tw)tw.scrollLeft=tb.offsetLeft-tw.clientWidth/2+tb.clientWidth/2;history.replaceState({},"",location.pathname+(k==="coach"?"":"#"+k))};
+  $$("#tabs button").forEach((b,i,arr)=>{b.onclick=()=>{show(b.dataset.t);const t=$("#tabs");if(t.getBoundingClientRect().top<0||window.scrollY>t.offsetTop)window.scrollTo({top:t.offsetTop-70,behavior:"smooth"})};
+    b.onkeydown=e=>{if(e.key!=="ArrowRight"&&e.key!=="ArrowLeft"&&e.key!=="Home"&&e.key!=="End")return;e.preventDefault();const n=e.key==="Home"?0:e.key==="End"?arr.length-1:e.key==="ArrowRight"?(i+1)%arr.length:(i-1+arr.length)%arr.length;arr[n].focus();arr[n].click();};});
   show(tab);
   aiBox(aid,mid,a,match,me,rid);
   const patchP=loadThisPatchData(match,me);
   fillThisPatch($("#thispatch"),patchP,match,me,rid);
-  fillThisPatch($("#thispatch2"),patchP,match,me,rid);
 }
 async function loadThisPatchData(match,me){
   const hid=me.hero_id;
@@ -1216,7 +1249,7 @@ function deathsPane(match,me,rad,tfInfo,P,dur){
    ${legend([["#ff4f6e","Picked off / solo death"],["#ffb84d","Died in a teamfight"]])}
    ${D.length?`<div class="dlist">${D.map(d=>{const u=unitOf(d.key),f=inTf(d.time),adv=at(match.radiant_gold_adv,Math.floor(d.time/60));return`<div class="drow"><span class="tm">${mmss(d.time)}</span>${u.id?hIco(u.id):`<span style="font-size:20px;text-align:center">${u.ic}</span>`}<div><b>${esc(u.n)}</b> <span class="muted small">${f?`teamfight: you lost ${f.ad}, they lost ${f.ed}`:"picked off, no teamfight"}${d.time<600?" · laning":""}</span><div class="tiny muted">${adv!=null?`team ${adv*sgn>=0?"ahead":"behind"} ${fmtK(Math.abs(adv*sgn))} gold`:""}</div></div><span class="gl tiny muted" style="text-align:right">−${d.gold_lost||0}g<br>${d.time_dead||0}s dead</span></div>`}).join("")}</div>`:'<div class="empty" style="margin-top:20px">No deaths. Clean game.</div>'}
    ${solo>=3?`<p class="msg info" style="margin:14px 0 0">💡 ${solo} of your deaths happened outside teamfights. Those are the cheapest to fix: before farming a lane far from your team, count the enemy heroes you can see.</p>`:""}</section>
-  ${tfInfo.length?`<section class="card"><h3 class="sec-t">💥 Teamfights <span class="x muted">you joined ${tfInfo.filter(x=>x.inF).length} of ${tfInfo.length}</span></h3><div class="tscroll"><table><thead><tr><th>Time</th><th>Result</th><th>You</th><th>Your damage</th><th class="hide-m">Gold swing</th></tr></thead><tbody>${tfInfo.map(x=>`<tr><td class="num">${mmss(x.tf.start)}</td><td><b class="${x.won?"win-c":x.ad>x.ed?"loss-c":"muted"}">${x.won?"Won":x.ad>x.ed?"Lost":"Even"}</b> <span class="muted small">${x.ed}–${x.ad}</span></td><td>${x.inF?(x.tp.deaths?'<span class="loss-c">died</span>':'<span class="win-c">there</span>'):'<span class="muted">absent</span>'}</td><td class="num">${fmtK(x.tp.damage||0)}</td><td class="num hide-m ${(x.tp.gold_delta||0)>=0?"win-c":"loss-c"}">${(x.tp.gold_delta||0)>=0?"+":""}${fmtK(x.tp.gold_delta||0)}</td></tr>`).join("")}</tbody></table></div></section>`:""}`;
+  ${tfInfo.length?`<section class="card"><h3 class="sec-t">💥 Teamfights <span class="x muted">present in ${tfInfo.filter(x=>x.inF).length} of ${tfInfo.length} (damage, death, kill or an ability)</span></h3><div class="tscroll"><table><thead><tr><th>Time</th><th>Result</th><th>You</th><th>Your damage</th><th class="hide-m">Gold swing</th></tr></thead><tbody>${tfInfo.map(x=>`<tr><td class="num">${mmss(x.tf.start)}</td><td><b class="${x.won?"win-c":x.ad>x.ed?"loss-c":"muted"}">${x.won?"Won":x.ad>x.ed?"Lost":"Even"}</b> <span class="muted small">${x.ed}–${x.ad}</span></td><td>${x.inF?(x.tp.deaths?'<span class="loss-c">died</span>':'<span class="win-c">there</span>'):'<span class="muted">absent</span>'}</td><td class="num">${fmtK(x.tp.damage||0)}</td><td class="num hide-m ${(x.tp.gold_delta||0)>=0?"win-c":"loss-c"}">${(x.tp.gold_delta||0)>=0?"+":""}${fmtK(x.tp.gold_delta||0)}</td></tr>`).join("")}</tbody></table></div></section>`:""}`;
 }
 function mapSvg(dots){
   const X=x=>(x-64)/128*100,Y=y=>100-(y-64)/128*100;
@@ -1452,11 +1485,11 @@ function renderReview(a){
   return`<section class="card review fade">
   ${a.status==="basic"?`<div class="msg">The replay wasn't parsed, so this older review only used the basic end-of-game stats.</div>`:""}
   <div class="hl"><span class="grade g-${esc(gl)}" title="Coach's grade for your own play in your role (not the result)">${esc(r.grade||"?")}</span><p>${esc(r.headline||"")}</p></div>
+  ${r.next_game_focus?`<div class="nextf" style="margin-top:16px"><span>🎯 Your focus for next game</span>${esc(r.next_game_focus)}</div>`:""}
+  ${(r.improve||[]).length?`<h4>Top things to fix</h4><div class="top3">${r.improve.map(x=>{const c=catOf(x);return`<div class="fix"><b>${esc(x.title)}${x.when?`<span class="when">${esc(x.when)}</span>`:""}${c?`<span class="cat">${esc(CATS[c][0])}</span>`:""}</b>${x.evidence?`<div class="ev">📊 ${esc(x.evidence)}</div>`:""}<div class="ad">→ ${esc(x.advice)}</div></div>`}).join("")}</div>`:""}
   <p style="color:var(--ink2);margin:14px 0 0">${esc(r.summary||"")}</p>
   ${r.progress?`<h4>📈 Progress since your last review</h4><div class="progress">${esc(r.progress)}</div>`:""}
-  ${(r.improve||[]).length?`<h4>What to fix, biggest impact first</h4><div class="top3">${r.improve.map(x=>{const c=catOf(x);return`<div class="fix"><b>${esc(x.title)}${x.when?`<span class="when">${esc(x.when)}</span>`:""}${c?`<span class="cat">${esc(CATS[c][0])}</span>`:""}</b>${x.evidence?`<div class="ev">📊 ${esc(x.evidence)}</div>`:""}<div class="ad">→ ${esc(x.advice)}</div></div>`}).join("")}</div>`:""}
   ${(r.went_well||[]).length?`<h4>What went well</h4><ul class="well">${r.went_well.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
-  ${r.next_game_focus?`<h4>Next game</h4><div class="nextf"><span>🎯 Your one focus</span>${esc(r.next_game_focus)}</div>`:""}
   <details><summary>Show the data the coach saw</summary><pre>${esc(JSON.stringify(a.facts,null,1))}</pre></details>
   <p class="tiny muted" style="margin:12px 0 0">Written by ${esc(a.model||"AI")} ${a.source==="auto"?"(auto-review) ":""}on ${new Date(a.updated_at*1000).toLocaleString()}. One review per game, shared with anyone who opens this link.</p></section>`;
 }

@@ -1,6 +1,7 @@
 // Dota Coach: AI match reviews from public OpenDota data, on Cloudflare Workers + D1 + Workers AI.
 import { buildFacts, heroName } from "./facts.js";
 import { SYSTEM_PROMPT, userPrompt } from "./prompt.js";
+import { validateReview } from "./validate.js";
 import { sanitizeMeta, buildPatchContext } from "./meta.js";
 import { trimMatch } from "./trim.js";
 import HTML from "./ui.html";
@@ -145,7 +146,7 @@ async function runAI(env, facts) {
   await bump(env, `ai:neu:${d}`, neurons - CFG.RESERVE_NEURONS, endOfDay() + 86400);
   let text = out && out.choices && out.choices[0] && out.choices[0].message ? out.choices[0].message.content : (out && out.response);
   if (typeof text !== "string") text = JSON.stringify(text || "");
-  return { review: parseReview(text), inTok, outTok, neurons };
+  return { review: validateReview(parseReview(text), facts), inTok, outTok, neurons };
 }
 // Fixed topic list for "improve" points, so recurring mistakes can be counted across a player's reviews.
 const CATEGORIES = ["laning", "farming", "deaths", "positioning", "vision", "itemization", "teamfights", "map_movement", "objectives", "skills"];
