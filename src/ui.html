@@ -205,10 +205,6 @@ pre{white-space:pre-wrap;word-break:break-word;background:rgba(0,0,0,.35);border
 .gate .ico{width:56px;height:56px;border-radius:16px;margin:0 auto 12px;display:grid;place-items:center;font-size:24px;background:rgba(92,200,255,.1);border:1px solid rgba(92,200,255,.35)}
 .gate h3{font:700 20px var(--head);margin:0 0 6px;justify-content:center;text-transform:none;letter-spacing:0;color:var(--ink)}
 .gate p{color:var(--ink2);max-width:520px;margin:0 auto 14px}
-.steps3{display:flex;justify-content:center;gap:6px;margin:12px 0 16px;flex-wrap:wrap}
-.steps3 span{font-size:12px;padding:5px 10px;border-radius:99px;border:1px solid var(--line2);color:var(--mute)}
-.steps3 span.on{color:var(--sky);border-color:rgba(92,200,255,.5);background:rgba(92,200,255,.07)}
-.steps3 span.dn{color:var(--mint);border-color:rgba(53,224,161,.45)}
 .ai-wait{display:flex;gap:14px;align-items:center}
 .ai-wait .orb{width:46px;height:46px;border-radius:50%;flex:none;background:conic-gradient(from 0deg,var(--ember),var(--amber),var(--arcane),var(--ember));animation:sp 2.4s linear infinite;mask:radial-gradient(circle,transparent 52%,#000 54%)}
 .items{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -368,7 +364,8 @@ const LOBBY={0:"Normal",7:"Ranked",1:"Practice",2:"Tournament"};
 const ROLE_N={1:"Safe lane",2:"Mid",3:"Off lane",4:"Jungle"};
 const POS={1:"Pos 1 · Carry",2:"Pos 2 · Mid",3:"Pos 3 · Offlane",4:"Pos 4 · Soft support",5:"Pos 5 · Hard support"};
 const view=$("#view");
-let pollT=null,tsScriptLoaded=false,routeId=0,visionTimer=null;
+let pollT=null,tsScriptLoaded=false,routeId=0,visionTimer=null,parseVis=null;
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&typeof parseVis==="function")parseVis()});
 function stopVisionPlay(){if(visionTimer){clearInterval(visionTimer);visionTimer=null}}
 const toast=t=>{const e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),1800)};
 const lsGet=k=>{try{const v=JSON.parse(localStorage.getItem(k));return v&&v.e>Date.now()?v.d:null}catch{return null}};
@@ -705,7 +702,7 @@ function bindReviewShare(a,match,me){
   const sc=$("#savecard"); if(sc) sc.onclick=()=>downloadShareCard(opts);
 }
 function route(){
-  clearTimeout(pollT);stopVisionPlay();routeId++;
+  clearTimeout(pollT);stopVisionPlay();routeId++;parseVis=null;
   const p=location.pathname;let m;
   $("#sf").style.visibility=p==="/"?"hidden":"visible";
   if(m=/^\/p\/(\d+)\/m\/(\d+)/.exec(p))return matchView(+m[1],+m[2]);
@@ -730,13 +727,7 @@ function home(){
   <p class="lead">Your personal Dota 2 coach: a dashboard of your recent form, hero pool and recurring mistakes, deep match breakdowns against hero benchmarks, and an AI review with the three things to fix next game.</p>
   <form class="bigsearch" id="hf"><div class="sfield"><input id="hq" placeholder="Your in-game name, Friend ID, Steam / Dotabuff link or a match ID" autocomplete="off" maxlength="200" aria-label="Player" aria-autocomplete="list" aria-controls="hhits"><div class="hits" id="hhits" hidden></div></div><button id="hb">Analyse my games →</button></form>
   <div class="recent-p" id="quickpicks"></div>
-  <div class="helpbox"><b>How to find yourself.</b> Type your current in-game name — results update as you type. Or paste your Friend ID (open your profile in Dota 2; it's the number under your name), a Steam / OpenDota / Dotabuff / STRATZ link, or a match ID to pick from that game's ten players. ${PRIV}</div></section>
-  <section class="feat fade">
-   <div><i>📈</i><b>Your form at a glance</b><span>Win rate, KDA and farm trends over your last games, plus best and worst heroes.</span></div>
-   <div><i>🎯</i><b>Benchmarks per hero</b><span>GPM, XPM, last hits and deaths ranked against everyone else playing the same hero.</span></div>
-   <div><i>🔬</i><b>Match deep dive</b><span>Laning at 10 min, net-worth graphs, item timeline, every death in context, ward map.</span></div>
-   <div><i>🧠</i><b>AI coach review</b><span>Prioritised fixes with timestamps, and one focus for your next game. It tracks if you improve.</span></div>
-  </section>
+  <div class="helpbox"><b>How to find yourself.</b> Type your in-game name, or paste a Friend ID, Steam / OpenDota / Dotabuff link, or a match ID. ${PRIV}</div></section>
   <section class="card recent-ai fade" id="recent-ai">
     <h3 class="sec-t">Recent AI reviews <span class="x">Anyone can open these</span></h3>
     <div id="recent-ai-list">
@@ -764,7 +755,7 @@ function recentAiRow(r){
   const href=aid&&mid?`/p/${aid}/m/${mid}`:`#`;
   return `<a class="rrev ${win?"w":loss?"l":""}" data-go href="${href}">
     ${av?`<img class="av" src="${esc(av)}" alt="" width="44" height="44">`:`<span class="av av0"></span>`}
-    <div class="who"><div class="nm">${esc(name)}</div><div class="meta">Requested for<span class="hide-d"> · ${esc(when)}</span></div></div>
+    <div class="who"><div class="nm">${esc(name)}</div><div class="meta">${esc(when)}</div></div>
     ${hid?`<img class="hi" src="${esc(heroImg(hid))}" alt="${esc(heroN(hid))}">`:`<span class="hi"></span>`}
     <div class="what"><div class="t">${esc(hid?heroN(hid):"Unknown hero")}${g?` <span class="grade sm g-${g[0]}">${esc(g)}</span>`:""}</div>
       <div class="s">${res?`<span class="res">${res}</span>`:""}${kda?` <b class="num">${esc(kda)}</b>`:""}</div></div>
@@ -1189,7 +1180,7 @@ async function matchView(aid,mid){
   const tf=ctx.tf;
   view.innerHTML=back+`<section class="card fade"><div class="mh"><img class="port" src="${heroImg(hid)}" alt="${esc(heroN(hid))}"><div class="grow"><h2>${esc(heroN(hid))}<span class="res-tag ${win?"w":"l"}">${win?"VICTORY":"DEFEAT"}</span></h2>
    <div class="muted small" style="margin-top:6px">${esc(POS[pos])}${me.position_est?"":" (estimated)"} · ${rad?"Radiant":"Dire"} · ${esc(MODES[match.game_mode]||"")} ${esc(LOBBY[match.lobby_type]||"")} · ${mmss(dur)} · ${ago(match.start_time)} · <a href="https://www.opendota.com/matches/${mid}" target="_blank" rel="noopener">${mid} ↗</a></div>
-   <div style="margin-top:8px">${medal(me.rank_tier)}${parsed?`<span class="pill" style="color:var(--mint)">✓ Replay parsed</span>`:`<span class="pill" style="color:var(--sky)">Basic stats · replay not parsed</span>`}</div></div><button class="ghost sm" id="share">Share</button></div>
+   <div style="margin-top:8px">${medal(me.rank_tier)}${parsed?"":`<span class="pill" style="color:var(--sky)">Replay not parsed yet</span>`}</div></div><button class="ghost sm" id="share">Share</button></div>
    <div class="statrow">${st(`${me.kills}/${me.deaths}/${me.assists}`,"K / D / A","Kills / deaths / assists in this match")}
     ${st(me.gold_per_min,"GPM","Gold per minute: how fast you earned gold, including farm, kills and runes")}
     ${st(me.xp_per_min,"XPM","Experience per minute: how fast you leveled")}
@@ -1203,9 +1194,8 @@ async function matchView(aid,mid){
   <div id="panes">
    <div class="pane" data-p="coach" role="tabpanel" id="pane-coach" aria-labelledby="tab-coach">
      <div id="aibox"></div>
-     <section class="card"><h3 class="sec-t">⚡ Top things to fix now <span class="x muted">instant, no AI · rules of thumb for ${esc(POS[pos].split(" · ")[1])}</span></h3>${(()=>{const bad=checks.filter(c=>c.st!=="good").sort((a,b)=>(b.st==="bad")-(a.st==="bad")||b.sev-a.sev).slice(0,3);
-       return bad.length?`${parsed?"":`<p class="small muted" style="margin:0 0 10px">Basic checks only until the replay is parsed.</p>`}<div class="top3">${bad.map(c=>`<div class="fix"><b>${esc(c.n)} <span class="when">${esc(c.val)}</span></b><div class="ev">${esc(c.d)}</div><div class="ad">→ ${esc(c.fx)}</div></div>`).join("")}</div>`:`<div class="empty">${parsed?"Every quick check looks fine for this game. Nice. The AI review can still find finer points.":"The basic checks (deaths, farm, damage vs other "+esc(heroN(hid))+" players) look fine. Laning, vision, item-timing and fight checks need the parsed replay: request a parse above."}</div>`})()}
-       <p class="tiny muted" style="margin:4px 0 0">See every check in the Overview tab.</p></section>
+     ${a&&(a.status==="done"||a.status==="basic")?"":`<section class="card"><h3 class="sec-t">⚡ Top things to fix now <span class="x muted">instant checks for ${esc(POS[pos].split(" · ")[1])}</span></h3>${(()=>{const bad=checks.filter(c=>c.st!=="good").sort((a,b)=>(b.st==="bad")-(a.st==="bad")||b.sev-a.sev).slice(0,3);
+       return bad.length?`${parsed?"":`<p class="small muted" style="margin:0 0 10px">Basic checks only until the replay is parsed.</p>`}<div class="top3">${bad.map(c=>`<div class="fix"><b>${esc(c.n)} <span class="when">${esc(c.val)}</span></b><div class="ev">${esc(c.d)}</div><div class="ad">→ ${esc(c.fx)}</div></div>`).join("")}</div>`:`<div class="empty">${parsed?"These quick checks look fine. An AI review can still find finer points.":"Basic checks look fine. Request a parse above for laning, vision and fight details."}</div>`})()}</section>`}
      ${parsed?replayHighlightsCard(match,me,rad,dur):""}
      <section class="card mpatch" id="thispatch"><h3 class="sec-t">📌 This patch <span class="x muted">Divine / Immortal public games · OpenDota</span></h3><div class="skel" style="height:72px"></div></section></div>
    <div class="pane" data-p="overview" role="tabpanel" id="pane-overview" aria-labelledby="tab-overview">
@@ -1587,12 +1577,11 @@ function aiBox(aid,mid,a,match,me,rid){
   const ready=parsedOk(match);
   const failed=a&&a.status==="failed"?`<div class="msg err" style="text-align:left">Last attempt failed: ${esc(a.error||"unknown error")}</div>`:"";
   if(ready){
-    box.innerHTML=`<section class="card gate" id="rc"><div class="ico" style="background:rgba(255,93,58,.12);border-color:rgba(255,93,58,.4)">🧠</div><h3>Get your AI coach review</h3><p>The coach reads your laning, item timings, every death, vision, fights and the enemy draft, then gives you the 3 to 5 fixes that matter most, with timestamps, plus one focus for next game. It also checks your progress against your earlier reviews.</p>${failed}<button id="go">✨ Review this game</button><p class="tiny muted" style="margin:12px 0 0">Free · one review per game, shared by everyone who opens this link · small daily budget</p></section>`;
+    box.innerHTML=`<section class="card gate" id="rc"><div class="ico" style="background:rgba(255,93,58,.12);border-color:rgba(255,93,58,.4)">🧠</div><h3>Get your AI coach review</h3><p>The coach picks 3 to 5 fixes with timestamps, plus one focus for your next game.</p>${failed}<button id="go">✨ Review this game</button><p class="tiny muted" style="margin:12px 0 0">Free · one review per game · small daily budget</p></section>`;
   }else{
     const req=!!lsGet("dc_parse:"+mid);
-    box.innerHTML=`<section class="card gate" id="rc"><div class="ico">⏳</div><h3>Replay not parsed yet</h3><p>The AI review needs OpenDota's parsed replay (laning, timings, deaths, wards), so it unlocks once the replay is parsed. That usually takes 1 to 10 minutes after a request.</p>
-     <div class="steps3"><span class="${req?"dn":"on"}">1 · Request parse${req?" ✓":""}</span><span class="${req?"on":""}">2 · OpenDota parses${req?' <span class="spin" style="width:10px;height:10px;margin:0 0 0 4px"></span>':""}</span><span>3 · AI review unlocks</span></div>${failed}
-     <div class="row" style="justify-content:center"><button id="preq"${req?" disabled":""}>${req?"Parse requested ✓":"Request parse"}</button><button class="ghost" id="pchk">Check again</button><button id="go" disabled title="Replay not parsed on OpenDota yet" class="ghost">Review locked</button></div><p id="pst" class="small muted" style="margin:12px 0 0">${req?"Parse requested recently. Checking every 30 s.":""}</p></section>`;
+    box.innerHTML=`<section class="card gate" id="rc"><div class="ico">⏳</div><h3>Replay not parsed yet</h3><p>The AI review unlocks after OpenDota parses this replay (usually 1 to 10 minutes).</p>${failed}
+     <button id="preq"${req?" disabled":""}>${req?"Parse requested ✓":"Request parse"}</button><p id="pst" class="small muted" style="margin:12px 0 0">${req?"Checking automatically…":"This page checks automatically, or you can request a parse."}</p></section>`;
   }
   const start=()=>{
     const show=state=>{if(rid!==routeId||!$("#rc"))return;
@@ -1604,22 +1593,26 @@ function aiBox(aid,mid,a,match,me,rid){
   };
   const g=$("#go");if(g&&!g.disabled)g.onclick=start;
   if(!ready){
-    const pst=$("#pst"),preq=$("#preq"),pchk=$("#pchk");let checks=0;
-    const setSt=t=>{if(rid===routeId&&pst)pst.textContent=t};
-    const recheck=async manual=>{
-      if(rid!==routeId)return;clearTimeout(pollT);pchk.disabled=true;setSt("Checking OpenDota…");
-      let m=null;try{m=await freshMatch(mid)}catch(e){setSt(e.message)}
-      if(rid!==routeId)return;pchk.disabled=false;
-      if(parsedOk(m)){toast("Replay parsed! AI review unlocked");return matchView(aid,mid)}
+    const pst=$("#pst"),preq=$("#preq");let checks=0;
+    const setSt=msg=>{if(rid===routeId&&pst)pst.textContent=msg};
+    const recheck=async()=>{
+      if(rid!==routeId)return;clearTimeout(pollT);
+      let m=null;try{m=await freshMatch(mid)}catch(e){setSt(e.message);pollT=setTimeout(recheck,30000);return}
+      if(rid!==routeId)return;
+      if(parsedOk(m)){toast("Replay parsed — review unlocked");return matchView(aid,mid)}
       checks++;
-      if(lsGet("dc_parse:"+mid)&&checks<30){setSt(`Not parsed yet (checked ${new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}). Checking again every 30 s.`);pollT=setTimeout(()=>recheck(false),30000)}
-      else if(m)setSt(checks>=30?"Still not parsed after 15 minutes. OpenDota may be busy, or the replay may have expired (about 2 weeks). Try \"Check again\" later.":manual?"Still not parsed. Request a parse if you haven't yet.":"");
+      if(checks<45){
+        setSt(lsGet("dc_parse:"+mid)?"Still parsing… this page keeps checking.":"Not parsed yet. Request a parse, or wait — this page keeps checking.");
+        pollT=setTimeout(recheck, checks<30?30000:120000);
+      } else {
+        setSt("Still not parsed. OpenDota may be busy, or the replay may have expired (about 2 weeks). This page will check again when you come back to this tab.");
+      }
     };
     preq.onclick=async()=>{preq.disabled=true;preq.textContent="Requesting…";
-      try{await requestParse(mid);preq.textContent="Parse requested ✓";checks=0;$$(".steps3 span").forEach((s,i)=>{s.className=i===0?"dn":i===1?"on":""});setSt("Parse requested. This page checks again every 30 s.");pollT=setTimeout(()=>recheck(false),30000)}
+      try{await requestParse(mid);preq.textContent="Parse requested ✓";checks=0;setSt("Parse requested. Checking automatically…");pollT=setTimeout(recheck,8000)}
       catch(e){preq.disabled=false;preq.textContent="Request parse";setSt(e.message)}};
-    pchk.onclick=()=>recheck(true);
-    if(lsGet("dc_parse:"+mid))pollT=setTimeout(()=>recheck(false),30000);
+    parseVis=()=>{if(rid===routeId)recheck()};
+    pollT=setTimeout(recheck, lsGet("dc_parse:"+mid)?5000:15000);
   }
 }
 function renderReview(a){
@@ -1632,9 +1625,8 @@ function renderReview(a){
   <p style="color:var(--ink2);margin:14px 0 0">${esc(r.summary||"")}</p>
   ${r.progress?`<h4>📈 Progress since your last review</h4><div class="progress">${esc(r.progress)}</div>`:""}
   ${(r.went_well||[]).length?`<h4>What went well</h4><ul class="well">${r.went_well.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}
-  <details><summary>Show the data the coach saw</summary><pre>${esc(JSON.stringify(a.facts,null,1))}</pre></details>
   <div class="sharebar"><button type="button" class="ghost sm" id="copylink">Copy review link</button><button type="button" class="ghost sm" id="savecard">Save share card</button></div>
-  <p class="tiny muted" style="margin:12px 0 0">Written by ${esc(a.model||"AI")} ${a.source==="auto"?"(auto-review) ":""}on ${new Date(a.updated_at*1000).toLocaleString()}. One review per game, shared with anyone who opens this link.</p></section>`;
+  <p class="tiny muted" style="margin:12px 0 0">Reviewed ${new Date(a.updated_at*1000).toLocaleString()}.</p></section>`;
 }
 // Turnstile: get a short-lived verified session cookie, then retry the action
 async function withHuman(fn){
