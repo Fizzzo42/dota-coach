@@ -159,5 +159,25 @@ export function validateReview(review, facts) {
       out.next_game_focus = clip(first.title + (first.advice ? ": " + first.advice : ""), 400);
     }
   }
+  if (isCorePlayer(facts) && !wardingIsRealIssue(facts) && looksLikeWardFocus(out.next_game_focus)) {
+    const alt = (out.improve || []).find((x) => x && x.title && x.category !== "vision" && !looksLikeWardFocus(`${x.title} ${x.advice || ""}`));
+    if (alt) {
+      notes.push("replaced core ward next_game_focus");
+      out.next_game_focus = clip(alt.title + (alt.advice ? ": " + alt.advice : ""), 400);
+    }
+  }
   return out;
+}
+function isCorePlayer(facts) {
+  if (facts.focus_guidance && facts.focus_guidance.role === "core") return true;
+  return /Pos [123]\b/.test(String((facts.player && facts.player.role) || ""));
+}
+function wardingIsRealIssue(facts) {
+  if (facts.focus_guidance && typeof facts.focus_guidance.warding_is_a_real_issue === "boolean") return facts.focus_guidance.warding_is_a_real_issue;
+  const vis = facts.vision || {};
+  return ((vis.observers_placed || 0) + (vis.sentries_placed || 0) >= 6)
+    || ((vis.observers_bought || 0) + (vis.sentries_bought || 0) >= 6);
+}
+function looksLikeWardFocus(s) {
+  return /observer|sentr|\bwards?\b/i.test(String(s || ""));
 }

@@ -546,16 +546,28 @@ export function buildFacts(match, accountId, popularity) {
   } else if (me.teamfight_participation != null) {
     findings.push(`Kill participation was ${pct(me.teamfight_participation)}% (your kills + assists, divided by your team's kills).`);
   }
+  const support = pos >= 4;
+  const vis = F.vision || {};
+  const wardsPlaced = (vis.observers_placed || 0) + (vis.sentries_placed || 0);
+  const wardsBought = (vis.observers_bought || 0) + (vis.sentries_bought || 0);
+  // A core buying a couple of wards is normal; treat warding as a real issue only at support-like volume.
+  const wardingIsIssue = support || wardsPlaced >= 6 || wardsBought >= 6;
+  F.focus_guidance = {
+    role: support ? "support" : "core",
+    warding_is_a_real_issue: wardingIsIssue,
+    next_game_focus: support
+      ? "Prefer a measurable vision, death or positioning target for a support."
+      : "You are a core (position 1-3). next_game_focus MUST be about deaths, farm/last hits, item timings, damage or objectives — not placing or buying wards.",
+  };
   if (F.vision) {
-    const support = pos >= 4;
-    const wardTouch = (F.vision.observers_placed || 0) + (F.vision.sentries_placed || 0) + (F.vision.observers_bought || 0) + (F.vision.sentries_bought || 0);
-    // Cores who never bought or placed wards: don't mention "0 observers", the model turns that into the next-game focus.
-    if (support || wardTouch > 0) {
-      findings.push(`You placed ${F.vision.observers_placed || 0} observer${(F.vision.observers_placed||0)===1?"":"s"} and ${F.vision.sentries_placed || 0} sentr${(F.vision.sentries_placed||0)===1?"y":"ies"} (bought ${F.vision.observers_bought || 0} observer${(F.vision.observers_bought||0)===1?"":"s"} and ${F.vision.sentries_bought || 0} sentr${(F.vision.sentries_bought||0)===1?"y":"ies"}).`);
-      if ((F.vision.smokes_used || 0) || (F.vision.smokes_bought || 0)) findings.push(`Smoke: you used ${F.vision.smokes_used || 0} and bought ${F.vision.smokes_bought || 0}.`);
-      if (F.vision.avg_observer_lifetime) findings.push(`Your observers lasted ${F.vision.avg_observer_lifetime} on average.`);
-      if ((F.vision.your_observers_dewarded || []).length) findings.push(`${F.vision.your_observers_dewarded.length} of your observers were dewarded by a hero.`);
-      if ((F.vision.enemy_observers_dewarded || 0) > 0) findings.push(`You dewarded ${F.vision.enemy_observers_dewarded} enemy observer${F.vision.enemy_observers_dewarded===1?"":"s"}.`);
+    if (wardingIsIssue) {
+      findings.push(`You placed ${vis.observers_placed || 0} observer${(vis.observers_placed||0)===1?"":"s"} and ${vis.sentries_placed || 0} sentr${(vis.sentries_placed||0)===1?"y":"ies"} (bought ${vis.observers_bought || 0} observer${(vis.observers_bought||0)===1?"":"s"} and ${vis.sentries_bought || 0} sentr${(vis.sentries_bought||0)===1?"y":"ies"}).`);
+      if ((vis.smokes_used || 0) || (vis.smokes_bought || 0)) findings.push(`Smoke: you used ${vis.smokes_used || 0} and bought ${vis.smokes_bought || 0}.`);
+      if (vis.avg_observer_lifetime) findings.push(`Your observers lasted ${vis.avg_observer_lifetime} on average.`);
+      if ((vis.your_observers_dewarded || []).length) findings.push(`${vis.your_observers_dewarded.length} of your observers were dewarded by a hero.`);
+      if ((vis.enemy_observers_dewarded || 0) > 0) findings.push(`You dewarded ${vis.enemy_observers_dewarded} enemy observer${vis.enemy_observers_dewarded===1?"":"s"}.`);
+    } else if ((vis.smokes_used || 0) || (vis.smokes_bought || 0)) {
+      findings.push(`Smoke: you used ${vis.smokes_used || 0} and bought ${vis.smokes_bought || 0}.`);
     }
   }
   if (F.stats.time_dead) {

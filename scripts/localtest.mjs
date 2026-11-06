@@ -142,6 +142,19 @@ const combo = validateReview({
   next_game_focus: "Place at least 3 observers and 2 sentries before 10:00",
 }, { ...valFacts, vision: { observers_placed: 10, sentries_placed: 24 } });
 console.log("val combo targets kept", combo.next_game_focus);
+const coreWard = validateReview({
+  headline: "ok", grade: "B", summary: "ok", went_well: [],
+  improve: [{ title: "Die less in lane", when: "0-10", evidence: "4 deaths before 10:00", advice: "Use your escape before the dive", category: "deaths" },
+    { title: "Add early vision", when: "0-10", evidence: "2 observers", advice: "Place wards", category: "vision" }],
+  next_game_focus: "Place at least 3 observer wards before 10:00",
+}, { ...valFacts, player: { role: "Pos 2 (mid)" }, focus_guidance: { role: "core", warding_is_a_real_issue: false } });
+const supportWard = validateReview({
+  headline: "ok", grade: "B", summary: "ok", went_well: [],
+  improve: [{ title: "Die less", when: "lane", evidence: "e", advice: "a", category: "deaths" }],
+  next_game_focus: "Place at least 3 observer wards before 10:00",
+}, { ...valFacts, player: { role: "Pos 5 (hard support)" }, focus_guidance: { role: "support", warding_is_a_real_issue: true } });
+console.log("val core ward focus", coreWard.next_game_focus);
+console.log("val support ward focus", supportWard.next_game_focus);
 console.log("val checks",
   cleaned.headline.includes("30 assists") && cleaned.headline.includes("26/27") &&
   cleaned.summary.includes("the 48th percentile") && cleaned.summary.includes("2 observers") &&
@@ -150,7 +163,9 @@ console.log("val checks",
   cleaned.improve[0].advice.includes("26 of 27") &&
   cleaned.next_game_focus.includes("2 observers") &&
   targetFocus.next_game_focus.includes("3 observers") && !targetFocus.next_game_focus.includes("0 observer") &&
-  combo.next_game_focus.includes("2 sentries") && !combo.next_game_focus.includes("24"));
+  combo.next_game_focus.includes("2 sentries") && !combo.next_game_focus.includes("24") &&
+  /die less/i.test(coreWard.next_game_focus) && !/observer|ward/i.test(coreWard.next_game_focus) &&
+  supportWard.next_game_focus.includes("3 observer"));
 
 const realPath = "/tmp/m9077774232.json";
 if (fs.existsSync(realPath)) {
