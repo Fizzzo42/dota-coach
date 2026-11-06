@@ -319,6 +319,105 @@ async function apiReviews(env, aid) {
   }
   return json({ reviews }, 200, { "cache-control": "private, max-age=30" });
 }
+
+const PERSONA_MAX = 64;
+function safePersona(name) {
+  if (typeof name !== "string") return null;
+  const s = name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, PERSONA_MAX).trim();
+  return s || null;
+}
+function safeAvatar(url) {
+  return typeof url === "string" && /^https:\/\/avatars\.steamstatic\.com\/[\w./-]+$/.test(url) ? url : null;
+}
+function publicPlayer(aid, raw) {
+  return { account_id: aid, name: raw && raw.name ? raw.name : null, avatar: raw && raw.avatar ? raw.avatar : null };
+}
+// OpenDota player profile (name + Steam avatar only). Cached; stale cache is used if OpenDota is unreachable (Worker IPs often are).
+async function playerPublic(env, aid) {
+  const ck = "odplayer:" + aid;
+  try { const c = await cacheGet(env, ck); if (c && typeof c === "object") return publicPlayer(aid, c); } catch {}
+  try {
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 2500);
+    try {
+      const r = await fetch(`https://api.opendota.com/api/players/${aid}`, { headers: { "user-agent": "dota-coach" }, signal: ctl.signal });
+      if (r.ok) {
+        const j = await r.json().catch(() => ({}));
+        const p = j && j.profile || {};
+        const out = publicPlayer(aid, { name: safePersona(p.personaname || p.name), avatar: safeAvatar(p.avatarmedium || p.avatarfull || p.avatar) });
+        await cachePut(env, ck, out, 7 * 86400);
+        return out;
+      }
+    } finally { clearTimeout(to); }
+  } catch {}
+  try { const stale = await cacheGetStale(env, ck); if (stale) return publicPlayer(aid, stale); } catch {}
+  return publicPlayer(aid, null);
+}
+async function hydratePlayers(env, ids) {
+  const uniq = [...new Set(ids.filter((n) => Number.isInteger(n) && n > 0))];
+  const out = {};
+  const need = [];
+  for (const id of uniq) {
+    try {
+      const c = await cacheGet(env, "odplayer:" + id);
+      if (c) { out[id] = publicPlayer(id, c); continue; }
+    } catch {}
+    need.push(id);
+  }
+  const MAX_FETCH = 6;
+  await Promise.all(need.map(async (id, i) => {
+    if (i >= MAX_FETCH) {
+      try { const stale = await cacheGetStale(env, "odplayer:" + id); out[id] = publicPlayer(id, stale); return; } catch {}
+      out[id] = publicPlayer(id, null);
+      return;
+    }
+    out[id] = await playerPublic(env, id);
+  }));
+  return out;
+}
+// Public feed of finished reviews. Read-only: no AI, no private visitor data.
+// Requesters are not stored separately; the reviewed player's account is shown as "requested for".
+async function apiRecentReviews(env, url) {
+  const rawParam = url.searchParams.get("limit");
+  const raw = rawParam == null || rawParam === "" ? 20 : Number(rawParam);
+  const limit = Math.min(40, Math.max(1, Number.isInteger(raw) ? raw : 20));
+  const ck = "recent_reviews:" + limit;
+  try {
+    const hit = await cacheGet(env, ck);
+    if (hit && Array.isArray(hit.reviews)) return json(hit, 200, { "cache-control": "public, max-age=60" });
+  } catch {}
+  const rows = (await env.DB.prepare(
+    `SELECT match_id, account_id, hero_id, created_at,
+            json_extract(facts, '$.stats.kda') AS kda,
+            json_extract(facts, '$.match.result') AS result,
+            json_extract(review, '$.grade') AS grade,
+            json_extract(review, '$.headline') AS headline
+     FROM analyses WHERE status IN ('done','basic')
+     ORDER BY created_at DESC LIMIT ?1`
+  ).bind(limit).all()).results || [];
+  const players = await hydratePlayers(env, rows.map((r) => Number(r.account_id)));
+  const reviews = rows.map((r) => {
+    const aid = Number(r.account_id);
+    const player = players[aid] || publicPlayer(aid, null);
+    const result = r.result === "WIN" ? "win" : r.result === "LOSS" ? "loss" : null;
+    const kda = typeof r.kda === "string" && /^\d{1,3}\/\d{1,3}\/\d{1,3}$/.test(r.kda) ? r.kda : null;
+    const grade = typeof r.grade === "string" && /^[A-F][+-]?$/.test(r.grade) ? r.grade : null;
+    const headline = typeof r.headline === "string" ? r.headline.slice(0, 240) : null;
+    return {
+      match_id: r.match_id,
+      account_id: aid,
+      hero_id: r.hero_id,
+      hero: heroName(r.hero_id),
+      result, kda, grade, headline,
+      requested_at: r.created_at,
+      url: `/p/${aid}/m/${r.match_id}`,
+      player,
+      requested_for: player,
+    };
+  });
+  const payload = { reviews };
+  try { await cachePut(env, ck, payload, 60); } catch {}
+  return json(payload, 200, { "cache-control": "public, max-age=60" });
+}
 async function apiSession(env, req, ipH) {
   if (!turnstileOn(env)) return json({ ok: true, disabled: true });
   const body = await req.json().catch(() => ({}));
@@ -408,6 +507,7 @@ async function handle(req, env, ctx) {
     const aid = validId(m[1]); if (!aid) throw new HttpError(400, "Invalid account ID.");
     return apiStatuses(env, aid, url);
   }
+  if (p === "/api/reviews/recent" && req.method === "GET") return apiRecentReviews(env, url);
   if ((m = /^\/api\/reviews\/(\d{1,10})$/.exec(p)) && req.method === "GET") {
     const aid = validId(m[1]); if (!aid) throw new HttpError(400, "Invalid account ID.");
     return apiReviews(env, aid);
@@ -428,6 +528,7 @@ async function handle(req, env, ctx) {
 // ---------- cron: housekeeping ----------
 async function cron(env) {
   const t = now();
+  try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS analyses_created ON analyses(created_at DESC)").run(); } catch {}
   await env.DB.prepare("DELETE FROM counters WHERE exp < ?1").bind(t).run();
   await env.DB.prepare("DELETE FROM cache WHERE exp < ?1").bind(t).run();
   await env.DB.prepare("UPDATE analyses SET status='failed', error='timed out' WHERE status='running' AND updated_at < ?1").bind(t - 600).run();

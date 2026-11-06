@@ -10,7 +10,8 @@ Paste a Dota friend ID (Steam32), a Steam64 ID, a Steam profile link (`/profiles
 - **Patterns in your games**: plain statistics over the last 60 normal/ranked games (deaths in wins vs losses, tilt after losses, session fatigue, long vs short games, best/worst hero, hero pool spread, weakest/strongest benchmark).
 - **"Your focus for next game"** card: the latest AI review's focus, or the top pattern.
 - **Coach history**: all AI reviews of the player, with the mistake categories that keep coming back.
-- **Match deep dive** (`/p/<account>/m/<match>`, tabs, `#laning` etc. are linkable): benchmark percentiles, instant rule-of-thumb "quick check" (top 3 problems, no AI), laning at 10:00 vs lane opponents + last-hit curve, net-worth vs enemy in your role, team gold/XP advantage with your deaths marked, gold sources, item timeline + popular items on the hero, every death in context (pick-off vs teamfight, gold lost, team lead), teamfight table, ward map, runes, scoreboard.
+- **Recent AI reviews** on the start page: the latest reviews anyone requested, with the player the review is for (persona and avatar from OpenDota), hero, result and K/D/A. Requesters are not stored separately from the reviewed player, so the list labels that player as "requested for" and never shows IPs or visitor ids.
+- **Match deep dive** (`/p/<account>/m/<match>`, tabs, `#laning` etc. are linkable): benchmark percentiles, instant rule-of-thumb "quick check" (top 3 problems, no AI), laning at 10:00 vs lane opponents + last-hit curve, net-worth vs enemy in your role, team gold/XP advantage with your deaths marked, gold sources, item timeline + popular items on the hero, every death in context (pick-off vs teamfight, gold lost, team lead), teamfight table, ward map, an interactive vision timeline (which observers and sentries are up at each second, plus recent team deaths), runes, scoreboard.
 - **AI review** now tags each fix with a category and, when earlier reviews exist, comments on progress (`previous_reviews` are read from D1, not from the upload).
 - Remembers the last 6 profiles locally; Web Share on mobile; bulk "request parse" for up to 5 unparsed recent games.
 
@@ -23,6 +24,7 @@ Browser (single page, src/ui.html)
   ├─ OpenDota API (directly, with the visitor's own IP and quota): profile, recent matches, match, parse request, item popularity
   └─ Worker dota-coach (src/worker.js), Cloudflare Free plan
        ├─ D1 "dota-coach": analyses (cached reviews), counters (budgets and rate limits), cache (Steam vanity lookups)
+       ├─ GET /api/reviews/recent: latest finished AI reviews (read-only, no AI) for the start-page feed
        ├─ GET /api/reviews/<account>: the player's finished reviews (read-only, no AI) for the coach history
        ├─ Workers AI: @cf/openai/gpt-oss-120b
        ├─ Turnstile widget "dota-coach" (managed) → 12 h signed session cookie

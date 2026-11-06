@@ -223,6 +223,39 @@ footer{margin-top:40px;color:var(--mute);font-size:12.5px;line-height:1.7;border
 .revrow:hover{text-decoration:none}.revrow:hover .rt{color:var(--amber)}
 .revrow img{width:44px;height:25px;border-radius:6px;object-fit:cover}
 .revrow .rt{font-weight:600;font-size:14px;line-height:1.35}
+
+
+.vlive{scroll-margin-top:76px}
+#recent-ai{scroll-margin-top:76px}
+.vlive .vmap{max-width:680px;margin:0 auto}
+.vctrl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
+.vctrl input[type=range]{flex:1;min-width:160px;height:32px;accent-color:var(--amber);cursor:pointer}
+.vctrl .iconbtn{min-width:44px;min-height:44px;justify-content:center;padding:8px 10px}
+.vctrl #vtime{font:700 18px/1 var(--head);min-width:68px;font-variant-numeric:tabular-nums}
+.vstat{margin-top:8px;color:var(--ink2);font-size:13px}
+@media (max-width:640px){
+  .vlive .vmap{max-width:none}
+  .vctrl{gap:6px}
+  .vctrl input[type=range]{flex-basis:100%;order:5;height:36px}
+}
+/* recent AI reviews on the start page */
+.recent-ai{margin-top:8px}
+.rrev{display:grid;grid-template-columns:44px minmax(140px,240px) 52px minmax(140px,1fr) 92px;align-items:center;gap:12px;padding:10px 12px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.025);color:var(--ink);margin-bottom:8px;transition:border-color .15s,background .15s,transform .15s}
+.rrev:last-child{margin-bottom:0}
+.rrev:hover{border-color:var(--line2);background:rgba(255,255,255,.05);transform:translateY(-1px);text-decoration:none}
+.rrev .av{width:44px;height:44px;border-radius:50%;object-fit:cover;background:var(--panel2);border:1px solid var(--line);flex:none}
+.rrev .av0{display:block}
+.rrev .who{min-width:0}
+.rrev .nm{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rrev .meta{font-size:12px;color:var(--mute)}
+.rrev .hi{width:52px;height:30px;border-radius:7px;object-fit:cover;background:var(--panel2)}
+.rrev .what{min-width:0}
+.rrev .what .t{font-weight:700;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.rrev .what .s{font-size:12.5px;color:var(--ink2)}
+.rrev .res{font:700 11px var(--head);letter-spacing:.12em}
+.rrev.w .res{color:var(--mint)}.rrev.l .res{color:var(--rose)}
+.rrev .when{font-size:12px;color:var(--mute);white-space:nowrap;text-align:right}
+.hide-d{display:none}
 @media (max-width:900px){.kpis{grid-template-columns:repeat(3,1fr)}.g32,.g2{grid-template-columns:1fr}.feat{grid-template-columns:1fr 1fr}.statrow{grid-template-columns:repeat(3,1fr)}.mapw{grid-template-columns:1fr}}
 @media (max-width:640px){
   .wrap{padding:10px 12px 60px}.top{flex-wrap:wrap;gap:10px}.top .search{order:3;flex-basis:100%;max-width:none}
@@ -234,6 +267,11 @@ footer{margin-top:40px;color:var(--mute);font-size:12.5px;line-height:1.7;border
   .bm{grid-template-columns:96px 1fr 58px}.tabs{top:104px}.card{padding:15px}
   .drow{grid-template-columns:46px 34px 1fr}.drow .gl{grid-column:3}
   .hide-m{display:none}.hcell b{max-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}.wr{min-width:84px}
+  .hide-d{display:inline}
+  .rrev{grid-template-columns:40px minmax(0,1fr) auto;gap:10px}
+  .rrev .hi{width:44px;height:25px}
+  .rrev .what{grid-column:2}
+  .rrev .when{display:none}
 }
 </style>
 </head>
@@ -284,7 +322,8 @@ const LOBBY={0:"Normal",7:"Ranked",1:"Practice",2:"Tournament"};
 const ROLE_N={1:"Safe lane",2:"Mid",3:"Off lane",4:"Jungle"};
 const POS={1:"Pos 1 · Carry",2:"Pos 2 · Mid",3:"Pos 3 · Offlane",4:"Pos 4 · Soft support",5:"Pos 5 · Hard support"};
 const view=$("#view");
-let pollT=null,tsScriptLoaded=false,routeId=0;
+let pollT=null,tsScriptLoaded=false,routeId=0,visionTimer=null;
+function stopVisionPlay(){if(visionTimer){clearInterval(visionTimer);visionTimer=null}}
 const toast=t=>{const e=$("#toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),1800)};
 const lsGet=k=>{try{const v=JSON.parse(localStorage.getItem(k));return v&&v.e>Date.now()?v.d:null}catch{return null}};
 const lsSet=(k,d,ttl)=>{try{localStorage.setItem(k,JSON.stringify({d,e:Date.now()+ttl*1000}))}catch{try{for(const k2 of Object.keys(localStorage))if(k2.startsWith("od:"))localStorage.removeItem(k2)}catch{}}};
@@ -325,7 +364,7 @@ async function share(title){
   try{await navigator.clipboard.writeText(url);toast("Link copied")}catch{toast(url)}
 }
 function route(){
-  clearTimeout(pollT);routeId++;
+  clearTimeout(pollT);stopVisionPlay();routeId++;
   const p=location.pathname;let m;
   $("#sf").style.visibility=p==="/"?"hidden":"visible";
   if(m=/^\/p\/(\d+)\/m\/(\d+)/.exec(p))return matchView(+m[1],+m[2]);
@@ -351,8 +390,65 @@ function home(){
    <div><i>🎯</i><b>Benchmarks per hero</b><span>GPM, XPM, last hits and deaths ranked against everyone else playing the same hero.</span></div>
    <div><i>🔬</i><b>Match deep dive</b><span>Laning at 10 min, net-worth graphs, item timeline, every death in context, ward map.</span></div>
    <div><i>🧠</i><b>AI coach review</b><span>Prioritised fixes with timestamps, and one focus for your next game. It tracks if you improve.</span></div>
+  </section>
+  <section class="card recent-ai fade" id="recent-ai">
+    <h3 class="sec-t">Recent AI reviews <span class="x">Anyone can open these</span></h3>
+    <div id="recent-ai-list">
+      <div class="skel" style="height:72px;margin-bottom:8px"></div>
+      <div class="skel" style="height:72px;margin-bottom:8px"></div>
+      <div class="skel" style="height:72px"></div>
+    </div>
   </section>`;
   $("#hf").addEventListener("submit",e=>{e.preventDefault();findPlayer($("#hq").value,$("#hb"))});
+  loadRecentAi();
+}
+function recentAiRow(r){
+  const aid=+r.account_id||+(r.player&&r.player.account_id)||+(r.requested_for&&r.requested_for.account_id)||0;
+  const mid=+r.match_id||0;
+  const p=r.player||r.requested_for||{};
+  const name=String(p.name||("Player "+aid)).slice(0,64);
+  const av=/^https:\/\/avatars\.steamstatic\.com\/[\w./-]+$/.test(p.avatar||"")?p.avatar:"";
+  const win=r.result==="win", loss=r.result==="loss";
+  const res=win?"WIN":loss?"LOSS":"";
+  const kda=typeof r.kda==="string"&&/^\d{1,3}\/\d{1,3}\/\d{1,3}$/.test(r.kda)?r.kda:"";
+  const when=r.requested_at?ago(r.requested_at):"";
+  const hid=+r.hero_id||0;
+  const g=typeof r.grade==="string"&&/^[A-F][+-]?$/.test(r.grade)?r.grade:"";
+  const href=aid&&mid?`/p/${aid}/m/${mid}`:`#`;
+  return `<a class="rrev ${win?"w":loss?"l":""}" data-go href="${href}">
+    ${av?`<img class="av" src="${esc(av)}" alt="" width="44" height="44">`:`<span class="av av0"></span>`}
+    <div class="who"><div class="nm">${esc(name)}</div><div class="meta">Requested for<span class="hide-d"> · ${esc(when)}</span></div></div>
+    ${hid?`<img class="hi" src="${esc(heroImg(hid))}" alt="${esc(heroN(hid))}">`:`<span class="hi"></span>`}
+    <div class="what"><div class="t">${esc(hid?heroN(hid):"Unknown hero")}${g?` <span class="grade sm g-${g[0]}">${esc(g)}</span>`:""}</div>
+      <div class="s">${res?`<span class="res">${res}</span>`:""}${kda?` <b class="num">${esc(kda)}</b>`:""}</div></div>
+    <div class="when">${esc(when)}</div>
+  </a>`;
+}
+async function loadRecentAi(){
+  const el=$("#recent-ai-list"); if(!el)return;
+  try{
+    const j=await api("/api/reviews/recent?limit=20");
+    const list=Array.isArray(j.reviews)?j.reviews:[];
+    if(!list.length){el.innerHTML=`<div class="empty">No AI reviews yet. Analyse a parsed match and it will show up here.</div>`;return}
+    el.innerHTML=list.map(recentAiRow).join("");
+    const need=[...new Set(list.map(r=>+r.account_id||+(r.player&&r.player.account_id)||0).filter(id=>id&&!(list.find(r=>(+r.account_id===id)&&(r.player&&r.player.name)))))];
+    if(!need.length)return;
+    const extras={};
+    await Promise.all(need.slice(0,20).map(async id=>{
+      try{
+        const profile=await od(`/players/${id}`,{ttl:6*3600});
+        const p=profile&&profile.profile; if(!p)return;
+        extras[id]={name:String(p.personaname||p.name||"").slice(0,64),avatar:/^https:\/\/avatars\.steamstatic\.com\/[\w./-]+$/.test(p.avatarfull||p.avatarmedium||"")?(p.avatarfull||p.avatarmedium):""};
+      }catch{}
+    }));
+    if(!Object.keys(extras).length||!$("#recent-ai-list"))return;
+    el.innerHTML=list.map(r=>{
+      const id=+r.account_id||+(r.player&&r.player.account_id)||0;
+      const ex=extras[id];
+      if(ex){const pl=Object.assign({},r.player||{},{account_id:id,name:(r.player&&r.player.name)||ex.name,avatar:(r.player&&r.player.avatar)||ex.avatar});r=Object.assign({},r,{player:pl,requested_for:r.requested_for||pl});}
+      return recentAiRow(r);
+    }).join("");
+  }catch{el.innerHTML=`<div class="empty">Couldn't load recent reviews. Try again in a moment.</div>`}
 }
 // ---------- charts (plain SVG) ----------
 function niceStep(range,n){const raw=range/n,p=Math.pow(10,Math.floor(Math.log10(raw||1))),f=raw/p;return(f<1.5?1:f<3?2:f<7?5:10)*p}
@@ -719,7 +815,7 @@ async function matchView(aid,mid){
     if(k==="economy")el.innerHTML=economyPane(match,me,opp,allies,rad,deaths);
     if(k==="items")itemsPane(el,match,me,keyBuys,rid);
     if(k==="deaths")el.innerHTML=deathsPane(match,me,rad,tfInfo,P,dur);
-    if(k==="vision")el.innerHTML=visionPane(match,me,allies,rad,tfInfo);
+    if(k==="vision")visionPane(el,match,me,allies,rad,tfInfo);
   };
   const show=k=>{if(!TABS.some(t=>t[0]===k))k="coach";$$("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===k));$$(".pane").forEach(p=>p.classList.toggle("on",p.dataset.p===k));renderPane(k);const tb=$(`#tabs button[data-t="${k}"]`),tw=$("#tabs");if(tb&&tw)tw.scrollLeft=tb.offsetLeft-tw.clientWidth/2+tb.clientWidth/2;history.replaceState({},"",location.pathname+(k==="coach"?"":"#"+k))};
   $$("#tabs button").forEach(b=>b.onclick=()=>{show(b.dataset.t);const t=$("#tabs");if(t.getBoundingClientRect().top<0||window.scrollY>t.offsetTop)window.scrollTo({top:t.offsetTop-70,behavior:"smooth"})});
@@ -795,7 +891,142 @@ function mapSvg(dots){
    <circle cx="8" cy="92" r="6" fill="rgba(53,224,161,.35)"/><circle cx="92" cy="8" r="6" fill="rgba(255,79,110,.35)"/>
    ${dots.map(d=>d.t==="x"?`<g><title>${esc(d.title)}</title><path d="M${X(d.x)-1.6} ${Y(d.y)-1.6}L${X(d.x)+1.6} ${Y(d.y)+1.6}M${X(d.x)+1.6} ${Y(d.y)-1.6}L${X(d.x)-1.6} ${Y(d.y)+1.6}" stroke="#ff4f6e" stroke-width="1"/></g>`:`<circle cx="${X(d.x)}" cy="${Y(d.y)}" r="${d.r||1.5}" fill="${d.c}" fill-opacity="${d.o||.9}" stroke="rgba(0,0,0,.5)" stroke-width=".3"><title>${esc(d.title)}</title></circle>`).join("")}</svg>`;
 }
-function visionPane(match,me,allies,rad,tfInfo){
+const OBS_LIFE=360,SEN_LIFE=480,DEATH_FADE=60;
+function collectWards(match,me,rad){
+  const wards=[];
+  for(const p of match.players||[]){
+    if(!p)continue;
+    const ally=isRad(p)===rad, you=p===me||(me&&p.account_id&&p.account_id===me.account_id);
+    const add=(log,leftLog,kind)=>{
+      const left={};
+      for(const l of leftLog||[])if(l&&l.ehandle!=null)left[l.ehandle]=l;
+      const life=kind==="obs"?OBS_LIFE:SEN_LIFE;
+      for(const o of log||[]){
+        if(!o||o.x==null||o.y==null||!Number.isFinite(+o.x)||!Number.isFinite(+o.y))continue;
+        const lv=left[o.ehandle];
+        const start=+o.time||0;
+        const end=lv&&lv.time!=null?+lv.time:Math.min(start+life,+(match.duration||start+life));
+        if(!(end>start))continue;
+        const atk=lv&&typeof lv.attackername==="string"?lv.attackername:"";
+        const dewarded=!!(atk&&atk.startsWith("npc_dota_hero_"));
+        wards.push({kind,x:+o.x,y:+o.y,start,end,ally,you,hero:heroN(p.hero_id),dewarded,attacker:dewarded?unitOf(atk).n:null});
+      }
+    };
+    add(p.obs_log,p.obs_left_log,"obs");
+    add(p.sen_log,p.sen_left_log,"sen");
+  }
+  return wards;
+}
+function collectDeathsPos(match,me,rad){
+  const out=[];
+  for(const tf of match.teamfights||[]){
+    (tf.players||[]).forEach((tp,i)=>{
+      const p=match.players[i]; if(!p||!tp)return;
+      const dp=tp.deaths_pos||{};
+      const pos=[];
+      for(const [x,ys] of Object.entries(dp)){
+        if(!ys||typeof ys!=="object")continue;
+        for(const [y,c] of Object.entries(ys)){
+          if(!Number.isFinite(+x)||!Number.isFinite(+y))continue;
+          const n=Math.min(4,Math.max(1,+c||1));
+          for(let k=0;k<n;k++)pos.push({x:+x,y:+y});
+        }
+      }
+      if(!pos.length)return;
+      const times=(p.deaths_log||[]).map(d=>d.time).filter(tm=>tm>=(tf.start||0)-5&&tm<=(tf.end||0)+5);
+      pos.forEach((pt,j)=>{
+        out.push({x:pt.x,y:pt.y,time:times[j]!=null?times[j]:(tf.start||0),ally:isRad(p)===rad,you:p===me||(me&&p.account_id&&p.account_id===me.account_id),hero:heroN(p.hero_id)});
+      });
+    });
+  }
+  return out;
+}
+function liveVisionSvg(marks){
+  const X=x=>(x-64)/128*100,Y=y=>100-(y-64)/128*100;
+  const parts=marks.map(d=>{
+    const cx=X(d.x),cy=Y(d.y),tip=esc(d.title||"");
+    if(d.t==="x")return `<g data-tip="${tip}" opacity="${d.o==null?.9:d.o}"><title>${tip}</title><path d="M${cx-1.8} ${cy-1.8}L${cx+1.8} ${cy+1.8}M${cx+1.8} ${cy-1.8}L${cx-1.8} ${cy+1.8}" stroke="${d.c||"#ff4f6e"}" stroke-width="1.3" stroke-linecap="round"/></g>`;
+    if(d.ring)return `<g data-tip="${tip}"><title>${tip}</title><circle cx="${cx}" cy="${cy}" r="${d.r||2.3}" fill="${d.c}" fill-opacity="${d.fo==null?.12:.12}" stroke="${d.c}" stroke-width="1.1" stroke-opacity="${d.o==null?.95:d.o}"/></g>`;
+    return `<g data-tip="${tip}"><title>${tip}</title><circle cx="${cx}" cy="${cy}" r="${d.r||2}" fill="${d.c}" fill-opacity="${d.o==null?.9:d.o}" stroke="rgba(0,0,0,.45)" stroke-width=".3"/></g>`;
+  }).join("");
+  return `<svg class="chart" viewBox="0 0 100 100" style="border-radius:16px;background:radial-gradient(circle at 15% 85%,rgba(53,224,161,.18),transparent 45%),radial-gradient(circle at 85% 15%,rgba(255,79,110,.18),transparent 45%),#121019;border:1px solid var(--line)">
+   <path d="M0 8 Q30 30 50 50 T100 92" stroke="rgba(92,200,255,.18)" stroke-width="7" fill="none"/>
+   <path d="M10 92 L10 10 L90 10 M10 92 L90 92 L90 10 M12 88 L88 12" stroke="rgba(255,255,255,.1)" stroke-width="2.2" fill="none" stroke-linecap="round"/>
+   <circle cx="8" cy="92" r="6" fill="rgba(53,224,161,.35)"/><circle cx="92" cy="8" r="6" fill="rgba(255,79,110,.35)"/>
+   ${parts}</svg>`;
+}
+function marksAtTime(wards,deaths,t){
+  const marks=[];
+  for(const w of wards){
+    if(!(w.start<=t&&t<w.end))continue;
+    const who=w.you?"Your":w.ally?"Ally":"Enemy";
+    const kind=w.kind==="obs"?"observer":"sentry";
+    const life=`${mmss(w.start)}–${mmss(w.end)}`;
+    const extra=w.dewarded?` · dewarded by ${w.attacker||"a hero"}`:"";
+    const title=`${who} ${kind} · ${w.hero} · ${life}${extra}`;
+    if(w.kind==="obs"){
+      const c=w.you?"#ffb84d":w.ally?"#9a7bff":"#ff4f6e";
+      marks.push({x:w.x,y:w.y,c,r:w.you?2.3:2,title});
+    }else{
+      const c=w.you?"#5cc8ff":w.ally?"#35e0a1":"#ff8a3d";
+      marks.push({x:w.x,y:w.y,c,r:2.4,ring:true,title});
+    }
+  }
+  for(const d of deaths){
+    const age=t-d.time; if(age<0||age>DEATH_FADE)continue;
+    const o=Math.max(.25,1-age/DEATH_FADE);
+    const who=d.you?"You":d.ally?"Ally":"Enemy";
+    marks.push({t:"x",x:d.x,y:d.y,c:d.ally?"#ff4f6e":"#cfcbe4",o,title:`${who} died (${d.hero}) at ${mmss(d.time)}`});
+  }
+  return marks;
+}
+function bindVisionSlider(root,wards,deaths,dur){
+  stopVisionPlay();
+  const sl=root.querySelector("#vsl"), timeEl=root.querySelector("#vtime"), mapEl=root.querySelector("#vmap");
+  const stat=root.querySelector("#vstat"), det=root.querySelector("#vdetail");
+  const pp=root.querySelector("#vpp"), spdBtn=root.querySelector("#vspd");
+  if(!sl||!mapEl)return;
+  const speeds=[20,40,80], labels=["1×","2×","4×"];
+  let si=0, t=Math.min(dur,+sl.value||0);
+  const first=wards.reduce((m,w)=>Math.min(m,w.start),Infinity);
+  if(!(+sl.getAttribute("data-init"))) { if(Number.isFinite(first)&&first<dur) t=first; sl.setAttribute("data-init","1"); }
+  function statusLine(now){
+    const standing=wards.filter(w=>w.start<=now&&now<w.end);
+    const rec=deaths.filter(d=>now-d.time>=0&&now-d.time<=DEATH_FADE);
+    const o=standing.filter(w=>w.kind==="obs").length, s=standing.filter(w=>w.kind==="sen").length;
+    return `${o} observer${o===1?"":"s"} · ${s} ${s===1?"sentry":"sentries"} standing · ${rec.length} death${rec.length===1?"":"s"} in the last ${DEATH_FADE}s`;
+  }
+  function draw(){
+    sl.value=String(Math.round(t));
+    if(timeEl)timeEl.textContent=mmss(t);
+    const marks=marksAtTime(wards,deaths,t);
+    mapEl.innerHTML=liveVisionSvg(marks);
+    if(stat)stat.textContent=statusLine(t);
+  }
+  function setT(v){ t=Math.max(0,Math.min(dur,v)); draw(); }
+  sl.max=String(dur); sl.addEventListener("input",()=>{stopVisionPlay();if(pp)pp.textContent="▶";setT(+sl.value)});
+  root.querySelector("#vprev")?.addEventListener("click",()=>{stopVisionPlay();if(pp)pp.textContent="▶";setT(t-15)});
+  root.querySelector("#vnext")?.addEventListener("click",()=>{stopVisionPlay();if(pp)pp.textContent="▶";setT(t+15)});
+  pp?.addEventListener("click",()=>{
+    if(visionTimer){stopVisionPlay();pp.textContent="▶";return}
+    if(t>=dur)t=0;
+    pp.textContent="⏸";
+    let last=performance.now();
+    visionTimer=setInterval(()=>{
+      const now=performance.now(), dt=(now-last)/1000; last=now;
+      t+=dt*speeds[si];
+      if(t>=dur){t=dur;draw();stopVisionPlay();pp.textContent="▶";return}
+      draw();
+    },50);
+  });
+  spdBtn?.addEventListener("click",()=>{si=(si+1)%speeds.length;spdBtn.textContent=labels[si]});
+  mapEl.addEventListener("click",e=>{
+    const g=e.target.closest("[data-tip]");
+    if(g&&det)det.textContent=g.getAttribute("data-tip")||"";
+  });
+  draw();
+}
+function visionPane(el,match,me,allies,rad,tfInfo){
   const dots=[];
   for(const p of allies)if(p!==me)for(const o of p.obs_log||[])if(o.x)dots.push({x:o.x,y:o.y,c:"#9a7bff",o:.35,r:1.2,title:`Team observer ${mmss(o.time)}`});
   for(const o of me.obs_log||[])if(o.x)dots.push({x:o.x,y:o.y,c:"#ffb84d",r:1.9,title:`Your observer ${mmss(o.time)}`});
@@ -806,11 +1037,29 @@ function visionPane(match,me,allies,rad,tfInfo){
   const RUNES={0:"Double Damage",1:"Haste",2:"Illusion",3:"Invisibility",4:"Regeneration",5:"Bounty",6:"Arcane",7:"Water",8:"Wisdom",9:"Shield"};
   const runes=Object.entries(me.runes||{}).map(([k,v])=>`<span class="pill">${esc(RUNES[k]||"Rune "+k)} ×${+v}</span>`).join("");
   const st=(n,v)=>`<div class="theme"><span class="n" style="width:auto;flex:1;font-weight:500">${n}</span><b class="num">${v}</b></div>`;
-  return`<div class="mapw"><section class="card"><h3 class="sec-t">🗺️ Ward map</h3>${mapSvg(dots)}${legend([["#ffb84d","Your observers"],["#5cc8ff","Your sentries"],["#9a7bff","Team observers"],["#ff4f6e","✕ your teamfight deaths"]])}<p class="tiny muted" style="margin:6px 0 0">Radiant bottom-left, Dire top-right. Hover a dot for the time.</p></section>
+  const wards=collectWards(match,me,rad), deaths=collectDeathsPos(match,me,rad);
+  const dur=Math.max(0,Math.floor(match.duration||0));
+  const startAt=wards.length?Math.min(...wards.map(w=>w.start)):0;
+  const emptyLive=!wards.length&&!deaths.length;
+  el.innerHTML=`<div class="mapw"><section class="card"><h3 class="sec-t">🗺️ Ward map</h3>${mapSvg(dots)}${legend([["#ffb84d","Your observers"],["#5cc8ff","Your sentries"],["#9a7bff","Team observers"],["#ff4f6e","✕ your teamfight deaths"]])}<p class="tiny muted" style="margin:6px 0 0">Radiant bottom-left, Dire top-right. Hover a dot for the time.</p></section>
   <section class="card"><h3 class="sec-t">👁️ Vision & map control</h3>
    ${st("Observers placed",me.obs_placed||0)}${st("Sentries placed",me.sen_placed||0)}${st("Enemy wards removed",(me.observer_kills||0)+(me.sentry_kills||0))}${st("Average observer lifetime",life.length?mmss(avg(life))+" / 6:00":"–")}${st("First observer",me.obs_log&&me.obs_log[0]?mmss(me.obs_log[0].time):"none")}${st("Team observers (you vs enemy)",`${allies.reduce((s,p)=>s+(p.obs_placed||0),0)} vs ${match.players.filter(p=>isRad(p)!==rad).reduce((s,p)=>s+(p.obs_placed||0),0)}`)}${st("Camps stacked",me.camps_stacked||0)}${st("Smokes used",(me.item_uses&&me.item_uses.smoke_of_deceit)||0)}
    <h3 class="sec-t" style="margin-top:16px">🔮 Runes</h3>${runes||'<span class="muted small">No runes picked up.</span>'}
-   ${life.length&&avg(life)<180?`<p class="msg info" style="margin:14px 0 0">💡 Your observers lived ${mmss(avg(life))} on average. Wards that die fast are usually on spots the enemy checks. Try less obvious cliffs or place them a little behind your team's front line.</p>`:""}</section></div>`;
+   ${life.length&&avg(life)<180?`<p class="msg info" style="margin:14px 0 0">💡 Your observers lived ${mmss(avg(life))} on average. Wards that die fast are usually on spots the enemy checks. Try less obvious cliffs or place them a little behind your team's front line.</p>`:""}</section></div>
+  <section class="card vlive"><h3 class="sec-t">⏯️ Vision over time <span class="x muted">wards standing at this second</span></h3>
+   ${emptyLive?'<div class="empty">This parse has no ward or death positions to animate.</div>':`<div class="vmap" id="vmap"></div>
+   <div class="vctrl">
+    <button type="button" class="ghost iconbtn" id="vprev" aria-label="Back 15 seconds">−15s</button>
+    <button type="button" class="iconbtn" id="vpp" aria-label="Play or pause">▶</button>
+    <button type="button" class="ghost iconbtn" id="vnext" aria-label="Forward 15 seconds">+15s</button>
+    <span id="vtime" class="num">${mmss(startAt)}</span>
+    <input type="range" id="vsl" min="0" max="${dur}" value="${Math.min(dur,startAt)}" step="1" aria-label="Match time">
+    <button type="button" class="ghost sm" id="vspd" title="Playback speed">1×</button>
+   </div>
+   <div id="vstat" class="vstat"></div>
+   <p id="vdetail" class="tiny muted" style="margin:6px 0 0">Hover or tap a ward or death mark for details. Observers are filled dots, sentries are rings. Your team vs the enemy are coloured differently.</p>
+   ${legend([["#ffb84d","Your observers"],["#9a7bff","Ally observers"],["#ff4f6e","Enemy observers"],["#5cc8ff","Your sentries (ring)"],["#35e0a1","Ally sentries"],["#ff8a3d","Enemy sentries"],["#ff4f6e","✕ your team's recent deaths"],["#cfcbe4","✕ enemy deaths"]])}`}</section>`;
+  if(!emptyLive)bindVisionSlider(el,wards,deaths,dur);
 }
 function scoreboard(match,aid,posOf){
   const team=r=>match.players.filter(p=>isRad(p)===r).sort((a,b)=>posOf(a)-posOf(b));
