@@ -163,7 +163,7 @@ tr:last-child td{border-bottom:0}
 .grade.sm{width:30px;height:30px;font-size:15px;border-radius:9px;border-width:1.5px}
 .g-A{border-color:var(--mint);color:var(--mint);background:rgba(53,224,161,.08)}.g-B{border-color:#a6e06a;color:#bdf08a;background:rgba(166,224,106,.08)}.g-C{border-color:var(--amber);color:var(--amber);background:rgba(255,184,77,.08)}.g-D{border-color:#ff8a4d;color:#ff9d66;background:rgba(255,138,77,.08)}.g-F{border-color:var(--rose);color:var(--rose);background:rgba(255,79,110,.08)}.g-\?{border-color:var(--line2);color:var(--mute)}
 /* match page */
-.mh{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.mh{display:flex;gap:16px;align-items:center;flex-wrap:wrap;position:relative}
 .mh .port{width:132px;height:74px;border-radius:14px;object-fit:cover;border:1px solid var(--line2)}
 .mh h2{margin:0;font:700 28px/1.1 var(--head)}
 .res-tag{font:700 12px var(--head);letter-spacing:.14em;padding:4px 10px;border-radius:8px;vertical-align:middle;margin-left:8px}
@@ -194,6 +194,8 @@ tr:last-child td{border-bottom:0}
 .nextf{border-radius:14px;padding:14px 16px;background:linear-gradient(130deg,rgba(255,93,58,.18),rgba(154,123,255,.12));border:1px solid rgba(255,140,80,.4);font-weight:600;font-size:17px;line-height:1.4}
 .nextf span{display:block;font:600 11px var(--head);letter-spacing:.16em;text-transform:uppercase;color:var(--amber);margin-bottom:4px}
 .sharebar{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.sharebar button{min-height:44px}
+.review .hl p{min-width:0}
 .gtrend{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 12px}
 .gtrend a{text-decoration:none}
 .progress{border-left:3px solid var(--sky);padding:8px 12px;background:rgba(92,200,255,.06);border-radius:0 10px 10px 0;color:var(--ink2);font-size:14px}
@@ -307,6 +309,14 @@ footer{margin-top:40px;color:var(--mute);font-size:12.5px;line-height:1.7;border
   .rrev .hi{width:44px;height:25px}
   .rrev .what{grid-column:2}
   .rrev .when{display:none}
+  .review .hl{flex-direction:column;align-items:flex-start;gap:12px}
+  .review .hl p{font-size:17px}
+  .nextf{font-size:16px;padding:12px}
+  .sharebar{flex-direction:column}
+  .sharebar button{width:100%;justify-content:center}
+  .gtrend{gap:8px}
+  .tabs button{min-height:44px;padding:10px 14px}
+  .fix{padding:14px 16px 14px 54px}
 }
 </style>
 </head>
@@ -652,7 +662,8 @@ async function downloadShareCard(opts){
   ctx.fillStyle="#ffb84d"; ctx.font="600 18px Manrope, sans-serif"; ctx.fillText((opts.result||"REVIEW")+(opts.kda?"  ·  "+opts.kda:""), 64, 108);
   if(opts.grade){
     ctx.fillStyle="#ffb84d";
-    ctx.beginPath(); ctx.roundRect(64, 140, 120, 120, 24); ctx.fill();
+    if(typeof ctx.roundRect==="function"){ctx.beginPath();ctx.roundRect(64,140,120,120,24);ctx.fill()}
+    else ctx.fillRect(64,140,120,120);
     ctx.fillStyle="#1a0d06"; ctx.font="700 64px Chakra Petch, sans-serif"; ctx.textAlign="center";
     ctx.fillText(String(opts.grade).slice(0,2), 124, 220); ctx.textAlign="left";
   }
