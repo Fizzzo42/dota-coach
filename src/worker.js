@@ -119,6 +119,22 @@ async function budgetState(env) {
   const exhausted = forced > now() || neurons + CFG.RESERVE_NEURONS > CFG.DAILY_NEURONS || count >= CFG.DAILY_ANALYSES;
   return { neurons: Math.round(neurons), count, exhausted, limit_neurons: CFG.DAILY_NEURONS, limit_count: CFG.DAILY_ANALYSES, forced: forced > now() };
 }
+// Public quota snapshot: one indexed read, no visitor/session data or AI calls.
+async function publicLimits(env, url) {
+  const raw = url.searchParams.get("player");
+  const aid = raw === null ? null : (/^\d{1,10}$/.test(raw) ? validId(raw) : null);
+  if (raw !== null && !aid) throw new HttpError(400, "Invalid account ID.");
+  const d = day(), keys = [`ai:neu:${d}`, `ai:cnt:${d}`, "ai:force_exhausted"];
+  if (aid) keys.push(`pl:${d}:${aid}`);
+  const rows = await env.DB.prepare(`SELECT k,v FROM counters WHERE k IN (${keys.map(() => "?").join(",")})`).bind(...keys).all();
+  const values = Object.fromEntries(rows.results.map(r => [r.k, r.v]));
+  const site = values["ai:force_exhausted"] > now() ? 0 : Math.max(0, Math.min(
+    CFG.DAILY_ANALYSES - (values[keys[1]] || 0),
+    Math.floor((CFG.DAILY_NEURONS - (values[keys[0]] || 0) - CFG.RESERVE_NEURONS) / 360)));
+  return json({ site_reviews_remaining_approx: site,
+    player_reviews_remaining: aid ? Math.max(0, CFG.PER_PLAYER_DAY - (values[keys[3]] || 0)) : null,
+    resets_at: new Date(Date.parse(d + "T00:00:00Z") + 86400000).toISOString() });
+}
 const BUDGET_MSG = "Today's free AI budget is used up (this site runs on a free daily allowance). Reviews resume after 00:00 UTC. Cached reviews still work.";
 
 async function canReserveNeurons(env) {
@@ -598,6 +614,7 @@ async function handle(req, env, ctx) {
     const aid = validId(m[1]); if (!aid) throw new HttpError(400, "Invalid account ID.");
     return apiStatuses(env, aid, url);
   }
+  if (p === "/api/limits" && req.method === "GET") return publicLimits(env, url);
   if (p === "/api/reviews/recent" && req.method === "GET") return apiRecentReviews(env, url);
   if ((m = /^\/api\/reviews\/(\d{1,10})$/.exec(p)) && req.method === "GET") {
     const aid = validId(m[1]); if (!aid) throw new HttpError(400, "Invalid account ID.");

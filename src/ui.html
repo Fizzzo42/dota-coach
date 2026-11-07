@@ -728,6 +728,7 @@ function home(){
   <form class="bigsearch" id="hf"><div class="sfield"><input id="hq" placeholder="Your in-game name, Friend ID, Steam / Dotabuff link or a match ID" autocomplete="off" maxlength="200" aria-label="Player" aria-autocomplete="list" aria-controls="hhits"><div class="hits" id="hhits" hidden></div></div><button id="hb">Analyse my games →</button></form>
   <div class="recent-p" id="quickpicks"></div>
   <div class="helpbox"><b>How to find yourself.</b> Type your in-game name, or paste a Friend ID, Steam / OpenDota / Dotabuff link, or a match ID. ${PRIV}</div></section>
+  <p id="daily-limits" class="tiny muted" style="margin:12px 0">Checking daily allowance…</p>
   <section class="card recent-ai fade" id="recent-ai">
     <h3 class="sec-t">Recent AI reviews <span class="x">Anyone can open these</span></h3>
     <div id="recent-ai-list">
@@ -738,6 +739,7 @@ function home(){
   </section>`;
   bindPlayerSearch($("#hq"),$("#hhits"),$("#hb"));
   paintQuickPicks();
+  refreshLimits();
   loadRecentAi();
 }
 function recentAiRow(r){
@@ -761,6 +763,18 @@ function recentAiRow(r){
       <div class="s">${res?`<span class="res">${res}</span>`:""}${kda?` <b class="num">${esc(kda)}</b>`:""}</div></div>
     <div class="when">${esc(when)}</div>
   </a>`;
+}
+// One unobtrusive line; all reset times use the visitor's own time zone.
+async function refreshLimits(aid=null){
+  const el=$("#daily-limits");if(!el)return;
+  try{
+    const q=await api("/api/limits"+(aid?"?player="+aid:""));
+    if(el!==$("#daily-limits"))return;
+    const reset=new Date(q.resets_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
+    const used=q.site_reviews_remaining_approx===0||q.player_reviews_remaining===0;
+    el.textContent=(aid?`This player: ${q.player_reviews_remaining} reviews left · `:"")+`Site: ~${q.site_reviews_remaining_approx} reviews left today · Resets at ${reset} (local)`;
+    const g=$("#go");if(g){g.disabled=used;g.textContent=used?`Today's limit used up · Resets at ${reset}`:"✨ Review this game";}
+  }catch{if(el===$("#daily-limits"))el.textContent="Daily allowance unavailable right now.";}
 }
 async function loadRecentAi(){
   const el=$("#recent-ai-list"); if(!el)return;
@@ -1193,7 +1207,7 @@ async function matchView(aid,mid){
   <nav class="tabs" id="tabs" role="tablist" aria-label="Match sections">${TABS.map(([k,n])=>`<button type="button" role="tab" id="tab-${k}" aria-controls="pane-${k}" aria-selected="${k===tab}" data-t="${k}" class="${k===tab?"on":""}">${n}</button>`).join("")}</nav>
   <div id="panes">
    <div class="pane" data-p="coach" role="tabpanel" id="pane-coach" aria-labelledby="tab-coach">
-     <div id="aibox"></div>
+     <div id="aibox"></div><p id="daily-limits" class="tiny muted" style="margin:8px 0 16px;overflow-wrap:anywhere">Checking daily allowance…</p>
      ${a&&(a.status==="done"||a.status==="basic")?"":`<section class="card"><h3 class="sec-t">⚡ Top things to fix now <span class="x muted">instant checks for ${esc(POS[pos].split(" · ")[1])}</span></h3>${(()=>{const bad=checks.filter(c=>c.st!=="good").sort((a,b)=>(b.st==="bad")-(a.st==="bad")||b.sev-a.sev).slice(0,3);
        return bad.length?`${parsed?"":`<p class="small muted" style="margin:0 0 10px">Basic checks only until the replay is parsed.</p>`}<div class="top3">${bad.map(c=>`<div class="fix"><b>${esc(c.n)} <span class="when">${esc(c.val)}</span></b><div class="ev">${esc(c.d)}</div><div class="ad">→ ${esc(c.fx)}</div></div>`).join("")}</div>`:`<div class="empty">${parsed?"These quick checks look fine. An AI review can still find finer points.":"Basic checks look fine. Request a parse above for laning, vision and fight details."}</div>`})()}</section>`}
      ${parsed?replayHighlightsCard(match,me,rad,dur):""}
@@ -1221,6 +1235,7 @@ async function matchView(aid,mid){
     b.onkeydown=e=>{if(e.key!=="ArrowRight"&&e.key!=="ArrowLeft"&&e.key!=="Home"&&e.key!=="End")return;e.preventDefault();const n=e.key==="Home"?0:e.key==="End"?arr.length-1:e.key==="ArrowRight"?(i+1)%arr.length:(i-1+arr.length)%arr.length;arr[n].focus();arr[n].click();};});
   show(tab);
   aiBox(aid,mid,a,match,me,rid);
+  refreshLimits(aid);
   const patchP=loadThisPatchData(match,me);
   fillThisPatch($("#thispatch"),patchP,match,me,rid);
 }
@@ -1589,14 +1604,14 @@ function aiBox(aid,mid,a,match,me,rid){
         :`<section class="card" id="rc"><div class="ai-wait"><div class="orb"></div><div><b class="hd" style="font-size:18px">The coach is watching your game…</b><p class="muted" style="margin:4px 0 0" id="aiw">Reading the fact sheet. Usually 20 to 60 seconds.</p></div></div></section>`;
       if(state==="ai"){const msgs=["Checking your laning numbers…","Going through every death…","Comparing item timings…","Looking at vision and fights…","Writing your top fixes…"];let i=0;const iv=setInterval(()=>{const el=$("#aiw");if(!el)return clearInterval(iv);el.textContent=msgs[i++%msgs.length]},5000)}};
     show("check");
-    review(aid,mid,show).then(()=>{if(rid===routeId)matchView(aid,mid)}).catch(e=>{if(rid!==routeId)return;if(e.message==="cancelled"||e.need_parse||(e.data&&e.data.need_parse))return matchView(aid,mid);const rc=$("#rc");if(rc)rc.outerHTML=`<section class="card" id="rc"><div class="msg err" style="margin:0 0 10px">${esc(e.message)}</div><button id="go">Try again</button></section>`;const g=$("#go");if(g)g.onclick=start});
+    review(aid,mid,show).then(()=>{if(rid===routeId)matchView(aid,mid)}).catch(e=>{if(rid!==routeId)return;if(e.message==="cancelled"||e.need_parse||(e.data&&e.data.need_parse))return matchView(aid,mid);const rc=$("#rc");if(rc)rc.outerHTML=`<section class="card" id="rc"><div class="msg err" style="margin:0 0 10px">${esc(e.message)}</div><button id="go">Try again</button></section>`;const g=$("#go");if(g)g.onclick=start;refreshLimits(aid)});
   };
   const g=$("#go");if(g&&!g.disabled)g.onclick=start;
   if(!ready){
     const pst=$("#pst"),preq=$("#preq");let checks=0;
     const setSt=msg=>{if(rid===routeId&&pst)pst.textContent=msg};
     const recheck=async()=>{
-      if(rid!==routeId)return;clearTimeout(pollT);
+      if(rid!==routeId)return;clearTimeout(pollT);refreshLimits(aid);
       let m=null;try{m=await freshMatch(mid)}catch(e){setSt(e.message);pollT=setTimeout(recheck,30000);return}
       if(rid!==routeId)return;
       if(parsedOk(m)){toast("Replay parsed — review unlocked");return matchView(aid,mid)}
