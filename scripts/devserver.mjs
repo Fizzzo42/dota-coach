@@ -21,7 +21,7 @@ const port = Number(process.argv[2] || 8787);
 http.createServer(async (req, res) => {
   const chunks = []; for await (const c of req) chunks.push(c);
   const body = chunks.length ? Buffer.concat(chunks) : undefined;
-  const r = await W.fetch(new Request(`http://localhost:${port}${req.url}`, { method: req.method, headers: { ...req.headers, "cf-connecting-ip": "127.0.0.1" }, body: req.method === "GET" || req.method === "HEAD" ? undefined : body, duplex: "half" }), env, { waitUntil() {} });
+  const r = await W.fetch(new Request(`http://localhost:${port}${req.url}`, { method: req.method, headers: { ...req.headers, "cf-connecting-ip": "127.0.0.1" }, body: req.method === "GET" || req.method === "HEAD" ? undefined : body, duplex: "half" }), env, { waitUntil(p) { Promise.resolve(p).catch((e) => console.error(e)); } });
   const h = Object.fromEntries(r.headers);
   res.writeHead(r.status, h); res.end(Buffer.from(await r.arrayBuffer()));
 }).listen(port, () => console.log("dev server on http://localhost:" + port));

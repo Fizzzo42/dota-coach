@@ -59,7 +59,7 @@ The prompt (`src/prompt.js`) tells the model to use only these facts. General kn
 
 | Measure | Value |
 |---|---|
-| One review per (match_id, account_id), cached forever; re-requests are free and don't need Turnstile | – |
+| One review per (match_id, account_id), cached forever once it succeeds; re-requests are free and don't need Turnstile | A failed or timed-out attempt is refunded (player, visitor and site daily slots) and can be retried. Max 3 failed attempts per match per UTC day, with a 60s cooldown. Stuck `running` rows older than 180s are marked failed and refunded. |
 | Hard global AI budget per UTC day | 8,000 neurons (free allocation is 10,000) **and** 30 reviews |
 | Budget accounting | 700 neurons reserved before each call, settled with the real `usage.neurons`; Workers AI error 3036 locks the day. If the model returns an unreadable review, one extra call is made after reserving another 700 neurons (no second daily-review slot). The retry is skipped when there is not enough neuron headroom. |
 | Turnstile (managed) before any new review → HMAC-signed HttpOnly session cookie | 12 h, max 20 verifications per IP per day |

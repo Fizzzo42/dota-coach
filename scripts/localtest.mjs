@@ -9,10 +9,11 @@ const D1 = { async batch(sts) { const out = []; for (const st of sts) out.push(s
   async first() { const s = db.prepare(conv); return s.reader ? s.get(...args) ?? null : (s.run(...args), null); },
   async all() { return { results: db.prepare(conv).all(...args) }; },
   async run() { const s = db.prepare(conv); if (s.reader) { s.all(...args); return { meta: { changes: 1 } }; } const r = s.run(...args); return { meta: { changes: r.changes } }; } }; return st; } };
-let aiCalls = 0, unreadablesLeft = 0;
+let aiCalls = 0, unreadablesLeft = 0, throwNext = 0;
 const goodReview = JSON.stringify({ headline: "Mock", grade: "B", summary: "s", went_well: ["a"], improve: [{ title: "t", when: "1:00", evidence: "e", advice: "x", category: "deaths" }, { title: "u", when: "2:00", evidence: "e2", advice: "y", category: "farming" }, { title: "v", when: "3:00", evidence: "e3", advice: "z", category: "itemization" }], next_game_focus: "f" });
 const AI = { async run(model, inp) {
   aiCalls++;
+  if (throwNext > 0) { throwNext--; throw new Error("model timed out"); }
   if (unreadablesLeft > 0) {
     unreadablesLeft--;
     return { choices: [{ message: { content: "!".repeat(80) } }], usage: { prompt_tokens: 100, completion_tokens: 20, neurons: 40 } };
@@ -24,7 +25,19 @@ const env = { DB: D1, AI, SESSION_KEY: "k", ADMIN_SECRET: "adm" };
 const OD = {}; let odCalls = 0; const realFetch = globalThis.fetch;
 globalThis.fetch = async (u, o) => { const m = /api\.opendota\.com\/api\/matches\/(\d+)/.exec(String(u)); if (!m) return realFetch(u, o); odCalls++;
   return OD[m[1]] ? new Response(OD[m[1]]) : new Response('{"error":"daily api limit exceeded"}', { status: 429 }); };
-const call = async (path, opt = {}) => { const r = await W.fetch(new Request("https://x.test" + path, { ...opt, headers: { "content-type": "application/json", "cf-connecting-ip": opt.ip || "1.2.3." + (Math.floor(Math.random() * 250) + 1), ...(opt.headers || {}) } }), env, { waitUntil() {} }); return [r.status, await r.json().catch(() => null)]; };
+const call = async (path, opt = {}) => {
+  const pending = [];
+  const r = await W.fetch(new Request("https://x.test" + path, { ...opt, headers: { "content-type": "application/json", "cf-connecting-ip": opt.ip || "1.2.3." + (Math.floor(Math.random() * 250) + 1), ...(opt.headers || {}) } }), env, { waitUntil(p) { pending.push(Promise.resolve(p)); } });
+  let body = await r.json().catch(() => null);
+  await Promise.all(pending);
+  if (path === "/api/analyze" && body && body.analysis && (body.pending || body.analysis.status === "running")) {
+    const r2 = await W.fetch(new Request(`https://x.test/api/analysis/${body.analysis.match_id}/${body.analysis.account_id}`), env, { waitUntil() {} });
+    const j2 = await r2.json().catch(() => null);
+    if (j2 && j2.analysis && j2.analysis.status === "failed") return [502, { error: j2.analysis.error, analysis: j2.analysis, retry: j2.retry }];
+    if (j2 && j2.analysis) return [200, { ...body, pending: false, analysis: j2.analysis, retry: j2.retry }];
+  }
+  return [r.status, body];
+};
 const aid = 428953965;
 const m1 = JSON.parse(fs.readFileSync("sample/m1.json", "utf8")), m0 = JSON.parse(fs.readFileSync("sample/m0.json", "utf8")), pop = JSON.parse(fs.readFileSync("sample/pop.json", "utf8"));
 const freshTs = Math.floor(Date.now() / 1000) - 2 * 3600;
@@ -203,4 +216,38 @@ failM.players.find((p) => p.account_id === aid).account_id = 88002;
 const beforeFail = aiCalls;
 const [fst, fbody] = await post({ account_id: 88002, match_id: 8802, match: failM }, { ip: "5.5.5.5" });
 console.log("unreadable twice", fst, !!(fbody.error && fbody.error.includes("unreadable")), "calls", aiCalls - beforeFail);
+
+// ---- failed AI must refund player/site quota and allow retry ----
+const failAid = 99001;
+const failMatch = JSON.parse(JSON.stringify(m1)); failMatch.match_id = 9901;
+failMatch.players.find((p) => p.account_id === aid).account_id = failAid;
+const lim0 = (await call("/api/limits?player=" + failAid))[1];
+throwNext = 1;
+const [fs1, fb1] = await post({ account_id: failAid, match_id: 9901, match: failMatch }, { ip: "7.7.7.7" });
+const lim1 = (await call("/api/limits?player=" + failAid))[1];
+const an1 = (await call(`/api/analysis/9901/${failAid}`))[1];
+console.log("fail refunds", fs1, fb1.error && fb1.error.includes("timed out"), lim1.player_reviews_remaining === lim0.player_reviews_remaining, lim1.site_reviews_remaining_approx >= lim0.site_reviews_remaining_approx - 1, an1.analysis && an1.analysis.status, an1.retry && an1.retry.retries_left === 2);
+
+// cooldown: immediately retrying should 429
+const [cs, cb] = await post({ account_id: failAid, match_id: 9901, match: failMatch }, { ip: "7.7.7.7" });
+console.log("cooldown", cs, !!(cb && cb.retry_after > 0));
+
+// pretend cooldown passed
+db.prepare("UPDATE analyses SET updated_at = updated_at - 61 WHERE match_id=9901 AND account_id=?").run(failAid);
+const [rs, rb] = await post({ account_id: failAid, match_id: 9901, match: failMatch }, { ip: "7.7.7.7" });
+console.log("retry after fail", rs, rb.analysis && rb.analysis.status, rb.cached !== true);
+
+// stale running is failed + refunded
+const staleAid = 99002;
+const staleM = JSON.parse(JSON.stringify(m1)); staleM.match_id = 9902;
+staleM.players.find((p) => p.account_id === aid).account_id = staleAid;
+throwNext = 0;
+const [ok1] = await post({ account_id: staleAid, match_id: 9902, match: staleM }, { ip: "6.6.6.6" });
+// force a stuck running row as if the isolate died mid-AI
+db.prepare("UPDATE analyses SET status='running', review=NULL, error=NULL, updated_at=? WHERE match_id=9902 AND account_id=?").run(Math.floor(Date.now()/1000) - 200, staleAid);
+db.prepare("INSERT OR REPLACE INTO counters(k,v,exp) VALUES(?,?,?)").run("pl:" + new Date().toISOString().slice(0,10) + ":" + staleAid, 1, Math.floor(Date.now()/1000) + 86400);
+const limS0 = (await call("/api/limits?player=" + staleAid))[1];
+const staleGet = (await call(`/api/analysis/9902/${staleAid}`))[1];
+const limS1 = (await call("/api/limits?player=" + staleAid))[1];
+console.log("stale running", ok1, staleGet.analysis && staleGet.analysis.status, staleGet.analysis && staleGet.analysis.error, limS1.player_reviews_remaining > limS0.player_reviews_remaining);
 

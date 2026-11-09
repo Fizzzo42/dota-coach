@@ -16,6 +16,9 @@ const CFG = {
   PER_IP_DAY: 8,              // new AI reviews per IP per day
   PER_SESSION_DAY: 8,         // new AI reviews per verified browser session per day
   PER_PLAYER_DAY: 6,          // new AI reviews per Dota account per day (manual + auto)
+  RUNNING_STALE: 180,         // seconds; a stuck "running" row is treated as failed and refunded
+  RETRY_MAX_FAILS: 3,         // failed attempts per match per player per UTC day
+  RETRY_COOLDOWN: 60,         // seconds between retries of a failed match
   MAX_MATCH_AGE_DAYS: 14,     // only recent matches (and only the last 20 OpenDota returns)
   SESSION_HOURS: 12, SESSIONS_PER_IP_DAY: 20,
   BURST_PER_MIN: 12,          // lookups/POSTs per IP per minute (exact, D1)
@@ -184,25 +187,69 @@ async function reserveAI(env, { count } = { count: true }) {
 async function settleAI(env, neurons) {
   await bump(env, `ai:neu:${day()}`, neurons - CFG.RESERVE_NEURONS, endOfDay() + 86400);
 }
-async function runAI(env, facts) {
+async function runAI(env, facts, hooks = {}) {
   await reserveAI(env, { count: true });
+  if (hooks.afterReserve) await hooks.afterReserve();
   let out;
   try { out = await callModel(env, facts); }
-  catch (e) { throw e; } // reservation kept: usage unknown
+  catch (e) { throw e; }
   let used = modelUsage(out);
   await settleAI(env, used.neurons);
+  if (hooks.afterSettle) await hooks.afterSettle();
   let parsed = parseReview(modelText(out));
   if (!usableReview(parsed) && await reserveAI(env, { count: false })) {
     // one retry after an unreadable reply; reserve neurons again, do not spend another daily review slot
+    if (hooks.afterReserve) await hooks.afterReserve();
     try { out = await callModel(env, facts); }
     catch (e) { throw e; }
     const again = modelUsage(out);
     await settleAI(env, again.neurons);
+    if (hooks.afterSettle) await hooks.afterSettle();
     used = { inTok: used.inTok + again.inTok, outTok: used.outTok + again.outTok, neurons: used.neurons + again.neurons };
     parsed = parseReview(modelText(out));
   }
   if (!usableReview(parsed)) throw new HttpError(502, "The AI model returned an unreadable review. Please try again.");
   return { review: validateReview(parsed, facts), inTok: used.inTok, outTok: used.outTok, neurons: used.neurons };
+}
+function failKey(mid, aid) { return `fail:${day()}:${mid}:${aid}`; }
+function slotsKey(mid, aid) { return `slots:${mid}:${aid}`; }
+async function saveSlots(env, mid, aid, slots) { await cachePut(env, slotsKey(mid, aid), slots, 2 * 3600); }
+async function clearSlots(env, mid, aid) { try { await env.DB.prepare("DELETE FROM cache WHERE k=?1").bind(slotsKey(mid, aid)).run(); } catch {} }
+async function refundReviewSlots(env, slots) {
+  if (!slots) return;
+  const d = day(), exp = endOfDay();
+  const dec = async (k) => { if ((await getCount(env, k)) > 0) await bump(env, k, -1, exp); };
+  if (slots.aid) await dec(`pl:${d}:${slots.aid}`);
+  if (slots.ipH) await dec(`ip:${d}:${slots.ipH}`);
+  if (slots.sid) await dec(`ses:${d}:${slots.sid}`);
+  if (slots.site) await dec(`ai:cnt:${d}`);
+  if (slots.releaseReserve) await bump(env, `ai:neu:${d}`, -CFG.RESERVE_NEURONS, endOfDay() + 86400);
+}
+async function failAndRefund(env, mid, aid, error) {
+  const r = await env.DB.prepare("UPDATE analyses SET status='failed', error=?3, updated_at=?4 WHERE match_id=?1 AND account_id=?2 AND status='running'")
+    .bind(mid, aid, String(error || "Review failed.").slice(0, 300), now()).run();
+  if (!r.meta.changes) return false;
+  await bump(env, failKey(mid, aid), 1, endOfDay() + 86400);
+  let slots = null;
+  try { slots = await cacheGet(env, slotsKey(mid, aid)); } catch {}
+  await refundReviewSlots(env, slots || { aid });
+  await clearSlots(env, mid, aid);
+  return true;
+}
+async function expireStaleRunning(env, row) {
+  if (!row || row.status !== "running" || row.updated_at > now() - CFG.RUNNING_STALE) return row;
+  await failAndRefund(env, row.match_id, row.account_id, "timed out");
+  return getRow(env, row.match_id, row.account_id);
+}
+async function retryState(env, row, mid, aid) {
+  if (row && (row.status === "done" || row.status === "basic")) return { allowed: false, retries_left: 0, retry_after: 0 };
+  const fails = await getCount(env, failKey(mid, aid));
+  const cooldown = row && row.status === "failed" ? CFG.RETRY_COOLDOWN - (now() - row.updated_at) : 0;
+  return {
+    retries_left: Math.max(0, CFG.RETRY_MAX_FAILS - fails),
+    retry_after: Math.max(0, cooldown),
+    allowed: fails < CFG.RETRY_MAX_FAILS && cooldown <= 0,
+  };
 }
 function usableReview(r) {
   if (!r || typeof r !== "object") return false;
@@ -309,15 +356,15 @@ async function isAdmin(env, req) {
   const auth = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   return !!(auth && env.ADMIN_SECRET && timingEq(await hmac(env, "a:" + auth), await hmac(env, "a:" + env.ADMIN_SECRET)));
 }
-async function apiAnalyze(env, req, ipH) {
+async function apiAnalyze(env, req, ipH, ctx) {
   const raw = await req.text();
   if (raw.length > CFG.MAX_UPLOAD) throw new HttpError(413, "Match data too large.");
   let body; try { body = JSON.parse(raw); } catch { throw new HttpError(400, "Invalid JSON."); }
   const aid = validId(body && body.account_id), mid = validMatch(body && body.match_id);
   if (!aid || !mid) throw new HttpError(400, "Invalid account or match ID.");
-  const existing = await getRow(env, mid, aid);
+  let existing = await expireStaleRunning(env, await getRow(env, mid, aid));
   if (finished(existing)) return json({ cached: true, analysis: publicRow(existing) });           // one review per (match, player), forever
-  if (existing && existing.status === "running" && existing.updated_at > now() - 300) return json({ cached: true, analysis: publicRow(existing) });
+  if (existing && existing.status === "running") return json({ cached: true, analysis: publicRow(existing) });
   const admin = await isAdmin(env, req);
   const sid = admin ? "admin" : await getSession(env, req);
   if (!body.match || typeof body.match !== "object") throw new HttpError(400, "Missing match data.");
@@ -330,43 +377,109 @@ async function apiAnalyze(env, req, ipH) {
   // Both run before any budget, quota or AI call, so a refused request costs the visitor nothing.
   if (!isParsed(match, aid)) throw new HttpError(409, NOT_PARSED_MSG, { need_parse: true });
   if ((await openDotaParsed(env, mid)) === false) throw new HttpError(409, NOT_PARSED_MSG, { need_parse: true, verified: "opendota" });
+  if (existing && existing.status === "failed") {
+    const wait = CFG.RETRY_COOLDOWN - (now() - existing.updated_at);
+    if (wait > 0) throw new HttpError(429, `Please wait ${wait} second${wait === 1 ? "" : "s"} before trying again.`, { retry_after: wait });
+    const fails = await getCount(env, failKey(mid, aid));
+    if (!admin && fails >= CFG.RETRY_MAX_FAILS) throw new HttpError(429, `This match already had ${CFG.RETRY_MAX_FAILS} failed review attempts today. Try again after 00:00 UTC.`, { retry_limit: true });
+  }
   if ((await budgetState(env)).exhausted) throw new HttpError(429, BUDGET_MSG, { budget: true });
   const d = day();
-  if (!admin && !(await take(env, `ip:${d}:${ipH}`, CFG.PER_IP_DAY))) throw new HttpError(429, `Daily limit reached: ${CFG.PER_IP_DAY} new reviews per visitor per day. Already-reviewed matches stay free to view.`);
-  if (!admin && sid && !(await take(env, `ses:${d}:${sid}`, CFG.PER_SESSION_DAY))) throw new HttpError(429, "Daily review limit for this browser reached.");
-  if (!admin && !(await take(env, `pl:${d}:${aid}`, CFG.PER_PLAYER_DAY))) throw new HttpError(429, `This player already got ${CFG.PER_PLAYER_DAY} new reviews today. Try again tomorrow.`);
+  const took = { aid: null, ipH: null, sid: null, site: false, releaseReserve: false };
+  if (!admin) {
+    if (!(await take(env, `ip:${d}:${ipH}`, CFG.PER_IP_DAY))) throw new HttpError(429, `Daily limit reached: ${CFG.PER_IP_DAY} new reviews per visitor per day. Already-reviewed matches stay free to view.`);
+    took.ipH = ipH;
+    if (sid) {
+      if (!(await take(env, `ses:${d}:${sid}`, CFG.PER_SESSION_DAY))) {
+        await bump(env, `ip:${d}:${ipH}`, -1, endOfDay());
+        throw new HttpError(429, "Daily review limit for this browser reached.");
+      }
+      took.sid = sid;
+    }
+    if (!(await take(env, `pl:${d}:${aid}`, CFG.PER_PLAYER_DAY))) {
+      await bump(env, `ip:${d}:${ipH}`, -1, endOfDay());
+      if (sid) await bump(env, `ses:${d}:${sid}`, -1, endOfDay());
+      throw new HttpError(429, `This player already got ${CFG.PER_PLAYER_DAY} new reviews today. Try again tomorrow.`);
+    }
+    took.aid = aid;
+  }
   // claim the row so parallel requests can't pay twice
   const t = now();
-  await env.DB.prepare("DELETE FROM analyses WHERE match_id=?1 AND account_id=?2 AND (status='failed' OR (status='running' AND updated_at < ?3))").bind(mid, aid, t - 300).run();
-  const ins = await env.DB.prepare("INSERT OR IGNORE INTO analyses(match_id,account_id,status,hero_id,start_time,source,attempts,created_at,updated_at) VALUES(?1,?2,'running',?3,?4,?5,1,?6,?6)")
-    .bind(mid, aid, Number(me.hero_id) || 0, Number(match.start_time), admin ? "auto" : "manual", t).run();
-  if (!ins.meta.changes) { await bump(env, `pl:${d}:${aid}`, -1, endOfDay()); return json({ cached: true, analysis: publicRow(await getRow(env, mid, aid)) }); }
-  let facts, ai;
+  let claimed = false;
+  if (existing && existing.status === "failed") {
+    const upd = await env.DB.prepare("UPDATE analyses SET status='running', error=NULL, hero_id=?3, start_time=?4, source=?5, attempts=COALESCE(attempts,0)+1, updated_at=?6 WHERE match_id=?1 AND account_id=?2 AND status='failed'")
+      .bind(mid, aid, Number(me.hero_id) || 0, Number(match.start_time), admin ? "auto" : "manual", t).run();
+    claimed = !!upd.meta.changes;
+  } else {
+    const ins = await env.DB.prepare("INSERT OR IGNORE INTO analyses(match_id,account_id,status,hero_id,start_time,source,attempts,created_at,updated_at) VALUES(?1,?2,'running',?3,?4,?5,1,?6,?6)")
+      .bind(mid, aid, Number(me.hero_id) || 0, Number(match.start_time), admin ? "auto" : "manual", t).run();
+    claimed = !!ins.meta.changes;
+  }
+  if (!claimed) {
+    await refundReviewSlots(env, took);
+    return json({ cached: true, analysis: publicRow(await getRow(env, mid, aid)) });
+  }
+  await saveSlots(env, mid, aid, took);
+  let facts;
   try {
     facts = buildFacts(match, aid, sanitizePopularity(body.popularity));
     try {
       const cache = { get: (k) => cacheGet(env, k), put: (k, v, ttl) => cachePut(env, k, v, ttl) };
-      const ctx = await buildPatchContext(cache, match, aid, sanitizeMeta(body.meta));
-      facts.current_patch_context = ctx || emptyPatchContext(match);
+      const patch = await buildPatchContext(cache, match, aid, sanitizeMeta(body.meta));
+      facts.current_patch_context = patch || emptyPatchContext(match);
     } catch {
       facts.current_patch_context = emptyPatchContext(match);
     }
     const prev = await previousReviews(env, aid, mid, Number(match.start_time));
     if (prev.length) facts.previous_reviews = prev;
-    ai = await runAI(env, facts);
   } catch (e) {
-    await env.DB.prepare("UPDATE analyses SET status='failed', error=?3, updated_at=?4 WHERE match_id=?1 AND account_id=?2").bind(mid, aid, String(e.message || e).slice(0, 300), now()).run();
+    await failAndRefund(env, mid, aid, String(e.message || e).slice(0, 300));
     throw e instanceof HttpError ? e : new HttpError(500, "Review failed.");
   }
-  await env.DB.prepare("UPDATE analyses SET status=?3, facts=?4, review=?5, model=?6, in_tok=?7, out_tok=?8, neurons=?9, error=NULL, updated_at=?10 WHERE match_id=?1 AND account_id=?2")
-    .bind(mid, aid, "done", JSON.stringify(facts), JSON.stringify(ai.review), CFG.MODEL, ai.inTok, ai.outTok, ai.neurons, now()).run();
+  const hooks = {
+    async afterReserve() {
+      try {
+        const cur = (await cacheGet(env, slotsKey(mid, aid))) || took;
+        cur.site = true; cur.releaseReserve = true;
+        await saveSlots(env, mid, aid, cur);
+      } catch {}
+    },
+    async afterSettle() {
+      try {
+        const cur = (await cacheGet(env, slotsKey(mid, aid))) || took;
+        cur.releaseReserve = false;
+        await saveSlots(env, mid, aid, cur);
+      } catch {}
+    },
+  };
+  const work = (async () => {
+    try {
+      const ai = await runAI(env, facts, hooks);
+      await env.DB.prepare("UPDATE analyses SET status=?3, facts=?4, review=?5, model=?6, in_tok=?7, out_tok=?8, neurons=?9, error=NULL, updated_at=?10 WHERE match_id=?1 AND account_id=?2 AND status='running'")
+        .bind(mid, aid, "done", JSON.stringify(facts), JSON.stringify(ai.review), CFG.MODEL, ai.inTok, ai.outTok, ai.neurons, now()).run();
+      await clearSlots(env, mid, aid);
+    } catch (e) {
+      await failAndRefund(env, mid, aid, String(e.message || e).slice(0, 300));
+      if (!(ctx && typeof ctx.waitUntil === "function")) throw e instanceof HttpError ? e : new HttpError(500, "Review failed.");
+    }
+  })();
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(work);
+    return json({ cached: false, pending: true, analysis: publicRow(await getRow(env, mid, aid)) });
+  }
+  await work;
   return json({ cached: false, analysis: publicRow(await getRow(env, mid, aid)) });
 }
 async function apiStatuses(env, aid, url) {
   const ids = String(url.searchParams.get("m") || "").split(",").map(validMatch).filter(Boolean).slice(0, 25);
   const rows = ids.length ? (await env.DB.prepare(`SELECT match_id, status, review, updated_at FROM analyses WHERE account_id=?1 AND match_id IN (${ids.map((_, i) => "?" + (i + 2)).join(",")})`).bind(aid, ...ids).all()).results : [];
   const out = {};
-  for (const r of rows) { let grade = null; if (r.review) { try { grade = JSON.parse(r.review).grade || null; } catch {} } out[r.match_id] = { status: r.status === "running" && r.updated_at < now() - 300 ? "failed" : r.status, grade }; }
+  for (const r of rows) {
+    if (r.status === "running" && r.updated_at < now() - CFG.RUNNING_STALE) await failAndRefund(env, r.match_id, aid, "timed out");
+    const fresh = r.status === "running" && r.updated_at < now() - CFG.RUNNING_STALE ? "failed" : r.status;
+    let grade = null; if (r.review) { try { grade = JSON.parse(r.review).grade || null; } catch {} }
+    out[r.match_id] = { status: fresh, grade };
+  }
   return json({ statuses: out, budget_exhausted: (await budgetState(env)).exhausted });
 }
 
@@ -623,10 +736,10 @@ async function handle(req, env, ctx) {
   if ((m = /^\/api\/analysis\/(\d{1,12})\/(\d{1,10})$/.exec(p)) && req.method === "GET") {
     const mid = validMatch(m[1]), aid = validId(m[2]);
     if (!mid || !aid) throw new HttpError(400, "Invalid IDs.");
-    const row = await getRow(env, mid, aid);
-    return json({ analysis: publicRow(row), budget: await budgetState(env).then((b) => ({ exhausted: b.exhausted })) });
+    const row = await expireStaleRunning(env, await getRow(env, mid, aid));
+    return json({ analysis: publicRow(row), budget: await budgetState(env).then((b) => ({ exhausted: b.exhausted })), retry: await retryState(env, row, mid, aid) });
   }
-  if (p === "/api/analyze" && req.method === "POST") return apiAnalyze(env, req, ipH);
+  if (p === "/api/analyze" && req.method === "POST") return apiAnalyze(env, req, ipH, ctx);
   if (p === "/api/session" && req.method === "POST") return apiSession(env, req, ipH);
   if (p === "/api/status" && req.method === "GET") { const b = await budgetState(env); return json({ budget_exhausted: b.exhausted, turnstile: turnstileOn(env), session: !!(await getSession(env, req)) }); }
   if (p === "/api/admin") return apiAdmin(env, req, url);
@@ -639,7 +752,8 @@ async function cron(env) {
   try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS analyses_created ON analyses(created_at DESC)").run(); } catch {}
   await env.DB.prepare("DELETE FROM counters WHERE exp < ?1").bind(t).run();
   await env.DB.prepare("DELETE FROM cache WHERE exp < ?1").bind(t).run();
-  await env.DB.prepare("UPDATE analyses SET status='failed', error='timed out' WHERE status='running' AND updated_at < ?1").bind(t - 600).run();
+  const stale = (await env.DB.prepare("SELECT match_id, account_id FROM analyses WHERE status='running' AND updated_at < ?1").bind(t - CFG.RUNNING_STALE).all()).results || [];
+  for (const r of stale) await failAndRefund(env, r.match_id, r.account_id, "timed out");
 }
 
 export default {

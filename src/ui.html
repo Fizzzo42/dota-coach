@@ -773,7 +773,12 @@ async function refreshLimits(aid=null){
     const reset=new Date(q.resets_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
     const used=q.site_reviews_remaining_approx===0||q.player_reviews_remaining===0;
     el.textContent=(aid?`This player: ${q.player_reviews_remaining} reviews left · `:"")+`Site: ~${q.site_reviews_remaining_approx} reviews left today · Resets at ${reset} (local)`;
-    const g=$("#go");if(g){g.disabled=used;g.textContent=used?`Today's limit used up · Resets at ${reset}`:"✨ Review this game";}
+    const g=$("#go");if(g){
+      const retry=g.dataset.retry==="1";
+      const capped=g.dataset.capped==="1";
+      if(capped){g.disabled=true;g.textContent="Retry limit reached for this match today"}
+      else{g.disabled=used;g.textContent=used?`Today's limit used up · Resets at ${reset}`:(retry?"Try again":"✨ Review this game")}
+    }
   }catch{if(el===$("#daily-limits"))el.textContent="Daily allowance unavailable right now.";}
 }
 async function loadRecentAi(){
@@ -1234,7 +1239,7 @@ async function matchView(aid,mid){
   $$("#tabs button").forEach((b,i,arr)=>{b.onclick=()=>{show(b.dataset.t);const t=$("#tabs");if(t.getBoundingClientRect().top<0||window.scrollY>t.offsetTop)window.scrollTo({top:t.offsetTop-70,behavior:"smooth"})};
     b.onkeydown=e=>{if(e.key!=="ArrowRight"&&e.key!=="ArrowLeft"&&e.key!=="Home"&&e.key!=="End")return;e.preventDefault();const n=e.key==="Home"?0:e.key==="End"?arr.length-1:e.key==="ArrowRight"?(i+1)%arr.length:(i-1+arr.length)%arr.length;arr[n].focus();arr[n].click();};});
   show(tab);
-  aiBox(aid,mid,a,match,me,rid);
+  aiBox(aid,mid,a,match,me,rid,an.retry);
   refreshLimits(aid);
   const patchP=loadThisPatchData(match,me);
   fillThisPatch($("#thispatch"),patchP,match,me,rid);
@@ -1583,19 +1588,25 @@ function scoreboard(match,aid,posOf){
   const rw=!!match.radiant_win;
   return`<section class="card"><div class="tscroll"><table class="sb">${head}<tbody><tr><td colspan="7" class="tn win-c" style="color:var(--mint)">Radiant ${rw?"· Victory":""} · ${match.radiant_score}</td></tr>${rows(team(true))}<tr><td colspan="7" class="tn" style="color:var(--rose)">Dire ${!rw?"· Victory":""} · ${match.dire_score}</td></tr>${rows(team(false))}</tbody></table></div></section>`;
 }
-function aiBox(aid,mid,a,match,me,rid){
+function aiBox(aid,mid,a,match,me,rid,retry){
   const box=$("#aibox");if(!box)return;
   const eligible=match.start_time>=nowS()-MAX_AGE&&match.duration>=600;
   if(a&&(a.status==="done"||a.status==="basic")){box.innerHTML=renderReview(a);bindReviewShare(a,match,me);return}
   if(a&&a.status==="running"&&!jobs[mid+":"+aid]){box.innerHTML=`<section class="card"><div class="ai-wait"><div class="orb"></div><div><b class="hd" style="font-size:18px">The coach is writing this review…</b><p class="muted" style="margin:4px 0 0">Usually 20 to 60 seconds. This page updates by itself.</p></div></div></section>`;pollT=setTimeout(()=>{if(rid===routeId)matchView(aid,mid)},8000);return}
   if(!eligible){box.innerHTML=`<section class="card"><div class="row"><span style="font-size:22px">🧠</span><div class="grow"><b>AI review not available for this game</b><div class="small muted">${match.duration<600?"Games shorter than 10 minutes aren't reviewed.":"AI reviews cover your games from the last 14 days. Everything below is still free to explore."}</div></div></div></section>`;return}
   const ready=parsedOk(match);
-  const failed=a&&a.status==="failed"?`<div class="msg err" style="text-align:left">Last attempt failed: ${esc(a.error||"unknown error")}</div>`:"";
+  const failed=a&&a.status==="failed";
+  const failedMsg=failed?`<div class="msg err" style="text-align:left">Last attempt failed: ${esc(a.error||"unknown error")}</div>`:"";
+  const retriesLeft=retry&&typeof retry.retries_left==="number"?retry.retries_left:3;
+  const retryAfter=retry&&retry.retry_after||0;
+  const capped=failed&&retriesLeft<=0;
+  const goLabel=capped?"Retry limit reached for this match today":failed?"Try again":"✨ Review this game";
+  const note=failed?`A failed attempt does not use your daily review.${capped?" This match hit today's retry limit (3). Try again after 00:00 UTC.":retryAfter>0?` Wait ${retryAfter}s before the next try.`:retriesLeft<3?` ${retriesLeft} retr${retriesLeft===1?"y":"ies"} left for this match today.`:""}`:"Free · one review per game · small daily budget";
   if(ready){
-    box.innerHTML=`<section class="card gate" id="rc"><div class="ico" style="background:rgba(255,93,58,.12);border-color:rgba(255,93,58,.4)">🧠</div><h3>Get your AI coach review</h3><p>The coach picks 3 to 5 fixes with timestamps, plus one focus for your next game.</p>${failed}<button id="go">✨ Review this game</button><p class="tiny muted" style="margin:12px 0 0">Free · one review per game · small daily budget</p></section>`;
+    box.innerHTML=`<section class="card gate" id="rc"><div class="ico" style="background:rgba(255,93,58,.12);border-color:rgba(255,93,58,.4)">🧠</div><h3>Get your AI coach review</h3><p>The coach picks 3 to 5 fixes with timestamps, plus one focus for your next game.</p>${failedMsg}<button id="go" data-retry="${failed?1:0}" data-capped="${capped?1:0}"${capped?" disabled":""}>${goLabel}</button><p class="tiny muted" style="margin:12px 0 0">${note}</p></section>`;
   }else{
     const req=!!lsGet("dc_parse:"+mid);
-    box.innerHTML=`<section class="card gate" id="rc"><div class="ico">⏳</div><h3>Replay not parsed yet</h3><p>The AI review unlocks after OpenDota parses this replay (usually 1 to 10 minutes).</p>${failed}
+    box.innerHTML=`<section class="card gate" id="rc"><div class="ico">⏳</div><h3>Replay not parsed yet</h3><p>The AI review unlocks after OpenDota parses this replay (usually 1 to 10 minutes).</p>${failedMsg}
      <button id="preq"${req?" disabled":""}>${req?"Parse requested ✓":"Request parse"}</button><p id="pst" class="small muted" style="margin:12px 0 0">${req?"Checking automatically…":"This page checks automatically, or you can request a parse."}</p></section>`;
   }
   const start=()=>{
