@@ -154,6 +154,13 @@ function siteRemaining({ neurons, count, completed, forced, cost }) {
   return Math.max(0, Math.min(byCount, byNeurons));
 }
 
+function rowsOf(res) { return (res && res.results) || (Array.isArray(res) ? res : []); }
+function countOf(row) {
+  if (row == null) return 0;
+  if (typeof row === "number") return row;
+  const n = row.n ?? row.N ?? row["COUNT(*)"];
+  return Number(n) || 0;
+}
 async function quotaSnapshot(env, { playerAid } = {}) {
   await expireAllStale(env);
   const d = day();
@@ -161,17 +168,16 @@ async function quotaSnapshot(env, { playerAid } = {}) {
   if (playerAid) keys.push(`pl:${d}:${playerAid}`);
   const start = Date.parse(d + "T00:00:00Z") / 1000;
   const since = now() - CFG.REVIEW_COST_LOOKBACK_DAYS * 86400;
-  const [rows, done, costs] = await Promise.all([
-    env.DB.prepare(`SELECT k,v FROM counters WHERE k IN (${keys.map(() => "?").join(",")})`).bind(...keys).all(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM analyses WHERE status IN ('done','basic') AND created_at >= ?1").bind(start).first(),
-    env.DB.prepare("SELECT neurons FROM analyses WHERE status IN ('done','basic') AND neurons > 0 AND created_at >= ?1 ORDER BY created_at DESC LIMIT 40").bind(since).all(),
-  ]);
-  const values = Object.fromEntries((rows.results || []).map((r) => [r.k, r.v]));
+  // Sequential D1 reads: concurrent prepares on one binding can mix bound parameters.
+  const rows = await env.DB.prepare(`SELECT k,v FROM counters WHERE k IN (${keys.map(() => "?").join(",")})`).bind(...keys).all();
+  const done = await env.DB.prepare("SELECT COUNT(*) AS n FROM analyses WHERE status IN ('done','basic') AND created_at >= ?1").bind(start).first();
+  const costs = await env.DB.prepare("SELECT neurons FROM analyses WHERE status IN ('done','basic') AND neurons > 0 AND created_at >= ?1 ORDER BY created_at DESC LIMIT 40").bind(since).all();
+  const values = Object.fromEntries(rowsOf(rows).map((r) => [r.k, r.v]));
   const neurons = values[keys[0]] || 0;
   const count = values[keys[1]] || 0;
-  const completed = done && done.n ? done.n : 0;
+  const completed = countOf(done);
   const forced = (values["ai:force_exhausted"] || 0) > now();
-  const cost = reviewCostFrom(costs.results || []);
+  const cost = reviewCostFrom(rowsOf(costs));
   const remaining = siteRemaining({ neurons, count, completed, forced, cost });
   return {
     neurons, count, completed, forced, cost, remaining,
@@ -199,6 +205,7 @@ async function publicLimits(env, url) {
   if (raw !== null && !aid) throw new HttpError(400, "Invalid account ID.");
   const q = await quotaSnapshot(env, { playerAid: aid });
   return json({
+    site_reviews_remaining: q.remaining,
     site_reviews_remaining_approx: q.remaining,
     player_reviews_remaining: q.playerRemaining,
     resets_at: q.resets_at,

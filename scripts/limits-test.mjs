@@ -32,7 +32,8 @@ put(`ai:neu:${d}`,0);put(`ai:cnt:${d}`,29);
 [,q]=await call();assert.equal(q.site_reviews_remaining_approx,1);assert.equal(q.player_reviews_remaining,null);
 put("ai:force_exhausted",Date.now()/1000+3600);
 [,q]=await call();assert.equal(q.site_reviews_remaining_approx,0);
-assert.deepEqual(Object.keys(q).sort(),["player_reviews_remaining","resets_at","site_reviews_remaining_approx"]);
+assert.equal(q.site_reviews_remaining, q.site_reviews_remaining_approx);
+assert.deepEqual(Object.keys(q).sort(),["player_reviews_remaining","resets_at","site_reviews_remaining","site_reviews_remaining_approx"]);
 assert.equal((await call("?player=nope"))[0],400);
 
 // One completed review (342 neurons) plus a leftover reserved slot that has
