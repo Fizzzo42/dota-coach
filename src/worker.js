@@ -17,6 +17,8 @@ const CFG = {
   PER_SESSION_DAY: 8,         // new AI reviews per verified browser session per day
   PER_PLAYER_DAY: 6,          // new AI reviews per Dota account per day (manual + auto)
   RUNNING_STALE: 180,         // seconds; a stuck "running" row is treated as failed and refunded
+  AI_TIMEOUT_MS: 90_000,      // fail and refund if the model call hangs (waitUntil can die silently)
+  REVIEW_COST_ESTIMATE: 360,  // neurons assumed per review when advertising how many are left
   RETRY_MAX_FAILS: 3,         // failed attempts per match per player per UTC day
   RETRY_COOLDOWN: 60,         // seconds between retries of a failed match
   MAX_MATCH_AGE_DAYS: 14,     // only recent matches (and only the last 20 OpenDota returns)
@@ -122,18 +124,38 @@ async function budgetState(env) {
   const exhausted = forced > now() || neurons + CFG.RESERVE_NEURONS > CFG.DAILY_NEURONS || count >= CFG.DAILY_ANALYSES;
   return { neurons: Math.round(neurons), count, exhausted, limit_neurons: CFG.DAILY_NEURONS, limit_count: CFG.DAILY_ANALYSES, forced: forced > now() };
 }
-// Public quota snapshot: one indexed read, no visitor/session data or AI calls.
+// Refund any review that has been stuck "running" longer than RUNNING_STALE.
+// Called from cron and from the public remaining-count endpoint, so a hung
+// waitUntil (isolate died after reserving a slot) does not keep charging the
+// daily limit until the next hourly cleanup.
+async function expireAllStale(env) {
+  const stale = (await env.DB.prepare("SELECT match_id, account_id FROM analyses WHERE status='running' AND updated_at < ?1").bind(now() - CFG.RUNNING_STALE).all()).results || [];
+  for (const r of stale) await failAndRefund(env, r.match_id, r.account_id, "timed out");
+  return stale.length;
+}
+
+// Public quota snapshot: no visitor/session data or AI calls.
+// Remaining is how many completed reviews are left in today's advertised budget
+// (one finished review = 1). In-flight reservations and leftover reserved
+// neurons do not make one review look like several. Failed/timed-out attempts
+// are refunded first so they do not count.
 async function publicLimits(env, url) {
+  await expireAllStale(env);
   const raw = url.searchParams.get("player");
   const aid = raw === null ? null : (/^\d{1,10}$/.test(raw) ? validId(raw) : null);
   if (raw !== null && !aid) throw new HttpError(400, "Invalid account ID.");
   const d = day(), keys = [`ai:neu:${d}`, `ai:cnt:${d}`, "ai:force_exhausted"];
   if (aid) keys.push(`pl:${d}:${aid}`);
-  const rows = await env.DB.prepare(`SELECT k,v FROM counters WHERE k IN (${keys.map(() => "?").join(",")})`).bind(...keys).all();
-  const values = Object.fromEntries(rows.results.map(r => [r.k, r.v]));
-  const site = values["ai:force_exhausted"] > now() ? 0 : Math.max(0, Math.min(
-    CFG.DAILY_ANALYSES - (values[keys[1]] || 0),
-    Math.floor((CFG.DAILY_NEURONS - (values[keys[0]] || 0) - CFG.RESERVE_NEURONS) / 360)));
+  const start = Date.parse(d + "T00:00:00Z") / 1000;
+  const [rows, done] = await Promise.all([
+    env.DB.prepare(`SELECT k,v FROM counters WHERE k IN (${keys.map(() => "?").join(",")})`).bind(...keys).all(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM analyses WHERE status IN ('done','basic') AND created_at >= ?1").bind(start).first(),
+  ]);
+  const values = Object.fromEntries((rows.results || []).map(r => [r.k, r.v]));
+  const neurons = values[keys[0]] || 0, count = values[keys[1]] || 0, completed = done && done.n ? done.n : 0;
+  const displayCap = Math.min(CFG.DAILY_ANALYSES, Math.floor((CFG.DAILY_NEURONS - CFG.RESERVE_NEURONS) / CFG.REVIEW_COST_ESTIMATE));
+  const exhausted = values["ai:force_exhausted"] > now() || neurons + CFG.RESERVE_NEURONS > CFG.DAILY_NEURONS || count >= CFG.DAILY_ANALYSES;
+  const site = exhausted ? 0 : Math.max(0, Math.min(CFG.DAILY_ANALYSES - count, displayCap - completed));
   return json({ site_reviews_remaining_approx: site,
     player_reviews_remaining: aid ? Math.max(0, CFG.PER_PLAYER_DAY - (values[keys[3]] || 0)) : null,
     resets_at: new Date(Date.parse(d + "T00:00:00Z") + 86400000).toISOString() });
@@ -156,10 +178,14 @@ function modelText(out) {
 }
 async function callModel(env, facts) {
   try {
-    return await env.AI.run(CFG.MODEL, {
+    const run = env.AI.run(CFG.MODEL, {
       messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content: userPrompt(facts) }],
       max_tokens: 4000, temperature: 0.4,
     });
+    let timer;
+    const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("The AI model timed out.")), CFG.AI_TIMEOUT_MS); });
+    try { return await Promise.race([run, timeout]); }
+    finally { clearTimeout(timer); }
   } catch (e) {
     const msg = String(e && e.message || e);
     if (/3036|daily free allocation/i.test(msg)) await env.DB.prepare("INSERT OR REPLACE INTO counters(k,v,exp) VALUES('ai:force_exhausted',?1,?1)").bind(endOfDay()).run();
@@ -752,8 +778,7 @@ async function cron(env) {
   try { await env.DB.prepare("CREATE INDEX IF NOT EXISTS analyses_created ON analyses(created_at DESC)").run(); } catch {}
   await env.DB.prepare("DELETE FROM counters WHERE exp < ?1").bind(t).run();
   await env.DB.prepare("DELETE FROM cache WHERE exp < ?1").bind(t).run();
-  const stale = (await env.DB.prepare("SELECT match_id, account_id FROM analyses WHERE status='running' AND updated_at < ?1").bind(t - CFG.RUNNING_STALE).all()).results || [];
-  for (const r of stale) await failAndRefund(env, r.match_id, r.account_id, "timed out");
+  await expireAllStale(env);
 }
 
 export default {

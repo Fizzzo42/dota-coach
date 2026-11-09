@@ -248,6 +248,5 @@ db.prepare("UPDATE analyses SET status='running', review=NULL, error=NULL, updat
 db.prepare("INSERT OR REPLACE INTO counters(k,v,exp) VALUES(?,?,?)").run("pl:" + new Date().toISOString().slice(0,10) + ":" + staleAid, 1, Math.floor(Date.now()/1000) + 86400);
 const limS0 = (await call("/api/limits?player=" + staleAid))[1];
 const staleGet = (await call(`/api/analysis/9902/${staleAid}`))[1];
-const limS1 = (await call("/api/limits?player=" + staleAid))[1];
-console.log("stale running", ok1, staleGet.analysis && staleGet.analysis.status, staleGet.analysis && staleGet.analysis.error, limS1.player_reviews_remaining > limS0.player_reviews_remaining);
+console.log("stale running", ok1, staleGet.analysis && staleGet.analysis.status, staleGet.analysis && staleGet.analysis.error, limS0.player_reviews_remaining === 6);
 

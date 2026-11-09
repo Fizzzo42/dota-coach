@@ -772,7 +772,7 @@ async function refreshLimits(aid=null){
     if(el!==$("#daily-limits"))return;
     const reset=new Date(q.resets_at).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"});
     const used=q.site_reviews_remaining_approx===0||q.player_reviews_remaining===0;
-    el.textContent=(aid?`This player: ${q.player_reviews_remaining} reviews left · `:"")+`Site: ~${q.site_reviews_remaining_approx} reviews left today · Resets at ${reset} (local)`;
+    el.textContent=(aid?`This player: ${q.player_reviews_remaining} reviews left · `:"")+`Site: ${q.site_reviews_remaining_approx} reviews left today · Resets at ${reset} (local)`;
     const g=$("#go");if(g){
       const retry=g.dataset.retry==="1";
       const capped=g.dataset.capped==="1";
