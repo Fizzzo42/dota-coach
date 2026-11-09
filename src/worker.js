@@ -10,7 +10,7 @@ import ADMIN_HTML from "./admin.html";
 // ---------- limits (all hard caps; see README) ----------
 const CFG = {
   MODEL: "@cf/openai/gpt-oss-120b",
-  DAILY_NEURONS: 8000,        // Workers AI free allocation is 10,000/day (UTC); keep headroom
+  DAILY_NEURONS: 8000,        // CF free allocation is 10,000/day at 00:00 UTC; 2,000 headroom (~20%)
   DAILY_ANALYSES: 30,         // hard count cap per UTC day
   RESERVE_NEURONS: 700,       // reserved before each AI call, settled with the real usage afterwards
   PER_IP_DAY: 8,              // new AI reviews per IP per day
@@ -18,7 +18,11 @@ const CFG = {
   PER_PLAYER_DAY: 6,          // new AI reviews per Dota account per day (manual + auto)
   RUNNING_STALE: 180,         // seconds; a stuck "running" row is treated as failed and refunded
   AI_TIMEOUT_MS: 90_000,      // fail and refund if the model call hangs (waitUntil can die silently)
-  REVIEW_COST_ESTIMATE: 360,  // neurons assumed per review when advertising how many are left
+  REVIEW_COST_FALLBACK: 360,  // neurons/review when no recent completed samples exist
+  REVIEW_COST_MIN: 200,
+  REVIEW_COST_MAX: 700,
+  REVIEW_COST_LOOKBACK_DAYS: 7,
+  REVIEW_COST_SAMPLE_LIMIT: 40,
   RETRY_MAX_FAILS: 3,         // failed attempts per match per player per UTC day
   RETRY_COOLDOWN: 60,         // seconds between retries of a failed match
   MAX_MATCH_AGE_DAYS: 14,     // only recent matches (and only the last 20 OpenDota returns)
@@ -118,47 +122,87 @@ async function getSession(env, req) {
 const turnstileOn = (env) => !!(env.TURNSTILE_SECRET && env.TURNSTILE_SITEKEY);
 
 // ---------- AI budget ----------
-async function budgetState(env) {
-  const d = day();
-  const [neurons, count, forced] = await Promise.all([getCount(env, `ai:neu:${d}`), getCount(env, `ai:cnt:${d}`), getCount(env, "ai:force_exhausted")]);
-  const exhausted = forced > now() || neurons + CFG.RESERVE_NEURONS > CFG.DAILY_NEURONS || count >= CFG.DAILY_ANALYSES;
-  return { neurons: Math.round(neurons), count, exhausted, limit_neurons: CFG.DAILY_NEURONS, limit_count: CFG.DAILY_ANALYSES, forced: forced > now() };
-}
 // Refund any review that has been stuck "running" longer than RUNNING_STALE.
-// Called from cron and from the public remaining-count endpoint, so a hung
-// waitUntil (isolate died after reserving a slot) does not keep charging the
-// daily limit until the next hourly cleanup.
+// Called from cron and from the shared quota snapshot, so a hung waitUntil
+// (isolate died after reserving a slot) does not keep charging the daily limit
+// until the next hourly cleanup.
 async function expireAllStale(env) {
   const stale = (await env.DB.prepare("SELECT match_id, account_id FROM analyses WHERE status='running' AND updated_at < ?1").bind(now() - CFG.RUNNING_STALE).all()).results || [];
   for (const r of stale) await failAndRefund(env, r.match_id, r.account_id, "timed out");
   return stale.length;
 }
 
-// Public quota snapshot: no visitor/session data or AI calls.
-// Remaining is how many completed reviews are left in today's advertised budget
-// (one finished review = 1). In-flight reservations and leftover reserved
-// neurons do not make one review look like several. Failed/timed-out attempts
-// are refunded first so they do not count.
-async function publicLimits(env, url) {
+// p75 of recent completed reviews' stored neuron usage, so the remaining count
+// tracks what Cloudflare is actually charging. Fallback when we have no samples.
+function reviewCostFrom(rows) {
+  const vals = (rows || []).map((r) => Number(r.neurons)).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+  if (!vals.length) return CFG.REVIEW_COST_FALLBACK;
+  const i = Math.min(vals.length - 1, Math.max(0, Math.ceil(vals.length * 0.75) - 1));
+  return Math.min(CFG.REVIEW_COST_MAX, Math.max(CFG.REVIEW_COST_MIN, vals[i]));
+}
+
+// Same remaining figure for the public UI and the server-side analyze gate:
+// min(count cap left, leftover neurons / typical review cost). Zero if we
+// could not reserve the next call. Stale reserved neurons should already
+// have been refunded by expireAllStale before this runs.
+function siteRemaining({ neurons, count, completed, forced, cost }) {
+  if (forced || neurons + CFG.RESERVE_NEURONS > CFG.DAILY_NEURONS) return 0;
+  const usedSlots = Math.max(count, completed);
+  if (usedSlots >= CFG.DAILY_ANALYSES) return 0;
+  const byCount = CFG.DAILY_ANALYSES - usedSlots;
+  const byNeurons = Math.floor(Math.max(0, CFG.DAILY_NEURONS - neurons) / cost);
+  return Math.max(0, Math.min(byCount, byNeurons));
+}
+
+async function quotaSnapshot(env, { playerAid } = {}) {
   await expireAllStale(env);
+  const d = day();
+  const keys = [`ai:neu:${d}`, `ai:cnt:${d}`, "ai:force_exhausted"];
+  if (playerAid) keys.push(`pl:${d}:${playerAid}`);
+  const start = Date.parse(d + "T00:00:00Z") / 1000;
+  const since = now() - CFG.REVIEW_COST_LOOKBACK_DAYS * 86400;
+  const [rows, done, costs] = await Promise.all([
+    env.DB.prepare(`SELECT k,v FROM counters WHERE k IN (${keys.map(() => "?").join(",")})`).bind(...keys).all(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM analyses WHERE status IN ('done','basic') AND created_at >= ?1").bind(start).first(),
+    env.DB.prepare("SELECT neurons FROM analyses WHERE status IN ('done','basic') AND neurons > 0 AND created_at >= ?1 ORDER BY created_at DESC LIMIT 40").bind(since).all(),
+  ]);
+  const values = Object.fromEntries((rows.results || []).map((r) => [r.k, r.v]));
+  const neurons = values[keys[0]] || 0;
+  const count = values[keys[1]] || 0;
+  const completed = done && done.n ? done.n : 0;
+  const forced = (values["ai:force_exhausted"] || 0) > now();
+  const cost = reviewCostFrom(costs.results || []);
+  const remaining = siteRemaining({ neurons, count, completed, forced, cost });
+  return {
+    neurons, count, completed, forced, cost, remaining,
+    playerRemaining: playerAid ? Math.max(0, CFG.PER_PLAYER_DAY - (values[keys[3]] || 0)) : null,
+    resets_at: new Date(Date.parse(d + "T00:00:00Z") + 86400000).toISOString(),
+  };
+}
+
+async function budgetState(env) {
+  const q = await quotaSnapshot(env);
+  return {
+    neurons: Math.round(q.neurons),
+    count: q.count,
+    exhausted: q.remaining <= 0,
+    limit_neurons: CFG.DAILY_NEURONS,
+    limit_count: CFG.DAILY_ANALYSES,
+    forced: q.forced,
+  };
+}
+
+// Public quota snapshot: no visitor/session data or AI calls.
+async function publicLimits(env, url) {
   const raw = url.searchParams.get("player");
   const aid = raw === null ? null : (/^\d{1,10}$/.test(raw) ? validId(raw) : null);
   if (raw !== null && !aid) throw new HttpError(400, "Invalid account ID.");
-  const d = day(), keys = [`ai:neu:${d}`, `ai:cnt:${d}`, "ai:force_exhausted"];
-  if (aid) keys.push(`pl:${d}:${aid}`);
-  const start = Date.parse(d + "T00:00:00Z") / 1000;
-  const [rows, done] = await Promise.all([
-    env.DB.prepare(`SELECT k,v FROM counters WHERE k IN (${keys.map(() => "?").join(",")})`).bind(...keys).all(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM analyses WHERE status IN ('done','basic') AND created_at >= ?1").bind(start).first(),
-  ]);
-  const values = Object.fromEntries((rows.results || []).map(r => [r.k, r.v]));
-  const neurons = values[keys[0]] || 0, count = values[keys[1]] || 0, completed = done && done.n ? done.n : 0;
-  const displayCap = Math.min(CFG.DAILY_ANALYSES, Math.floor((CFG.DAILY_NEURONS - CFG.RESERVE_NEURONS) / CFG.REVIEW_COST_ESTIMATE));
-  const exhausted = values["ai:force_exhausted"] > now() || neurons + CFG.RESERVE_NEURONS > CFG.DAILY_NEURONS || count >= CFG.DAILY_ANALYSES;
-  const site = exhausted ? 0 : Math.max(0, Math.min(CFG.DAILY_ANALYSES - count, displayCap - completed));
-  return json({ site_reviews_remaining_approx: site,
-    player_reviews_remaining: aid ? Math.max(0, CFG.PER_PLAYER_DAY - (values[keys[3]] || 0)) : null,
-    resets_at: new Date(Date.parse(d + "T00:00:00Z") + 86400000).toISOString() });
+  const q = await quotaSnapshot(env, { playerAid: aid });
+  return json({
+    site_reviews_remaining_approx: q.remaining,
+    player_reviews_remaining: q.playerRemaining,
+    resets_at: q.resets_at,
+  });
 }
 const BUDGET_MSG = "Today's free AI budget is used up (this site runs on a free daily allowance). Reviews resume after 00:00 UTC. Cached reviews still work.";
 
