@@ -1,10 +1,41 @@
 # Dota Coach
 
+A free Dota 2 coach: dashboard, benchmarks, laning, deaths and vision analysis, plus AI match reviews for your recent public games. Built on OpenDota.
+
+**Live:** https://dota-coach.coolsolutions.ch · Part of the AI projects on [CoolSolutions.ch](https://coolsolutions.ch) · This repository is the source of truth.
+
+## Setup & Secrets
+
+Never commit real values. Set secrets with `npx wrangler secret put <NAME>` (or `node scripts/deploy.mjs --first`).
+
+| Name | Type | Purpose |
+|---|---|---|
+| `ADMIN_SECRET` | Worker secret | Protects `/admin` and the admin API. The deploy script reads it from the untracked `ADMIN_SECRET.txt` |
+| `SESSION_KEY` | Worker secret | Random key that signs sessions |
+| `TURNSTILE_SECRET` | Worker secret | Cloudflare Turnstile secret key |
+| `TURNSTILE_SITEKEY` | Worker var | Turnstile site key (public) |
+| `DB` | D1 binding | Database `dota-coach` |
+| `AI` | Workers AI binding | Match reviews |
+| `RL` / `RL_HEAVY` | Rate limit bindings | 60 and 10 requests per 60 s |
+| cron | Trigger | `17 * * * *` |
+
+No OpenDota or Steam API key is needed. `deploy/config.json` holds the (non-secret) D1 id and site key; replace them when deploying to another account.
+
+## Build & deploy
+
+```bash
+npm install
+npm run build
+node scripts/deploy.mjs          # first time: node scripts/deploy.mjs --first
+```
+
+## Project notes
+
 AI reviews of recent public Dota 2 matches. Live at **https://dota-coach.fizzzo42.workers.dev**.
 
 Search your in-game name (from your browser, via OpenDota, so Worker IP limits don't get in the way), or paste a Dota friend ID (Steam32), a Steam64 ID, a Steam profile link (`/profiles/…` or `/id/vanity`), an OpenDota / Dotabuff / STRATZ player link, or a match ID to pick from that game's players. Pick one of your 20 latest matches from the last 14 days and get a coach-style review: a grade, 3-5 prioritised fixes with timestamps and numbers, what went well, and one focus for your next game. Every player and match has a shareable URL (`/p/<account>` and `/p/<account>/m/<match>`). Opening a reviewed match link shows that review's grade, headline and next-game focus in the page title and Open Graph tags, and the review itself has Copy link / Save share card buttons (the card is drawn in the browser, with no extra Worker cost).
 
-## What you get (v2, 2026-11-05)
+### What you get (v2, 2026-11-05)
 
 - **Player dashboard** (`/p/<account>`): win rate, K/D/A, GPM/XPM, a benchmark score (0-100, how GPM, XPM, last hits, hero damage and deaths rank against OpenDota's `/benchmarks` for that hero), form strip, a "form" chart of the last 20 games with a 5-game average, win rate by game length and solo vs party, hero pool with win rate and per-hero benchmark score, lane win rates (parsed games).
 - **Patterns in your games**: plain statistics over the last 60 normal/ranked games (deaths in wins vs losses, tilt after losses, session fatigue, long vs short games, best/worst hero, hero pool spread, weakest/strongest benchmark).
@@ -17,7 +48,7 @@ Search your in-game name (from your browser, via OpenDota, so Worker IP limits d
 
 All dashboard and deep-dive numbers are computed in the visitor's browser from OpenDota, so they cost the Worker nothing and need no AI.
 
-## Architecture
+### Architecture
 
 ```
 Browser (single page, src/ui.html)
@@ -55,7 +86,7 @@ The prompt (`src/prompt.js`) tells the model to use only these facts. General kn
 
 **Number checks (`src/validate.js`).** After the model writes a review, the Worker rewrites a few known slips against the fact sheet: swapped kills/assists, `N/N teamfights` that disagrees with `you_participated/total`, cited ward counts ("you placed N observers"), a percentile written as "% of team damage", and a K/D/A whose three numbers are a permutation of the real one. Target language is left alone ("Place at least 3 observers" is not rewritten to the player's actual count), which previously turned a core's "place 2 wards" into "place 0 wards". For a core, a next-game focus about warding is rewritten to a non-vision improve point unless they bought or placed a support-like number of wards (6+). It does not invent new advice.
 
-## Anti-abuse and limits (all in `CFG` at the top of `src/worker.js`)
+### Anti-abuse and limits (all in `CFG` at the top of `src/worker.js`)
 
 | Measure | Value |
 |---|---|
@@ -80,7 +111,7 @@ The prompt (`src/prompt.js`) tells the model to use only these facts. General kn
 
 The parse gate's OpenDota cross-check stops someone from passing an unparsed match off as parsed whenever OpenDota answers the Worker. Since only the first review of a (match, player) pair is stored, they could also pre-empt the real review of their own recent match. The owner can delete a bad review with the admin `delete_review` action.
 
-## Costs
+### Costs
 
 Everything runs on the Cloudflare Free plan: Workers, D1, Workers AI, Turnstile and Rate Limiting. No paid plan or billing is enabled. On the Free plan, Workers AI refuses requests over the daily allocation (error 3036) instead of billing.
 
@@ -99,7 +130,7 @@ That's roughly 210-300 neurons per review, so about 30-45 reviews fit in 10k neu
 - It's cheap per review, and a review takes about 20-35 s.
 - nemotron-3-120b cost about 2× the neurons, was slower and truncated its output. llama-3.3-70b, qwen3-30b and gemma-4-26b are weaker at numeric reasoning.
 
-## Admin
+### Admin
 
 Get usage stats:
 
@@ -129,7 +160,7 @@ curl -s -X POST $S/api/admin -H "$A" -H 'content-type: application/json' -d '{"a
 
 The browser version is at `/admin`; paste the secret there.
 
-## Auto-review of new games
+### Auto-review of new games
 
 - **In the browser:** with "Auto-review new games" on (stored per browser), opening the player page detects matches newer than the last visit and reviews the newest one from the last 24 h. While the tab stays open, it re-checks every 5 minutes.
 - **Background:** a Worker cron can't do this, because OpenDota blocks Worker IPs (see above). The cron runs hourly for housekeeping only. For a background watcher, run this on your own PC:
@@ -139,7 +170,7 @@ The browser version is at `/admin`; paste the secret there.
   ```
   It uses your IP for OpenDota and the admin token instead of Turnstile. The global budget and per-player caps still apply.
 
-## Build and redeploy
+### Build and redeploy
 
 ```bash
 npm install                       # esbuild (+ better-sqlite3 for the local test)
@@ -159,7 +190,7 @@ Then run `deploy/step_worker.js` with the Cloudflare API, for example through th
 
 The D1 schema is in `src/schema.sql`. Database `dota-coach` has id `a8c5770b-2433-49aa-928b-1489da7c3fdd`.
 
-## Known limitations
+### Known limitations
 
 - **Visitor-supplied data.** OpenDota data is fetched by the visitor's browser, so reviews depend on the visitor's OpenDota quota (60/min, about 2-3k/day per IP). The trust model is described above.
 - **No background auto-review from the Worker.** It needs the page to be open, or the local `watch.mjs`.
