@@ -201,3 +201,14 @@ The D1 schema is in `src/schema.sql`. Database `dota-coach` has id `a8c5770b-243
 - **Fonts** come from Google Fonts (CSP allows fonts.googleapis.com / fonts.gstatic.com).
 - **Approximate burst limits.** The Rate Limiting binding is approximate and per location; the D1 counter backs it up. Rotating-IP attackers are still bounded by Turnstile, the per-session, per-player and global caps.
 - **CPU.** The Free plan has a 10 ms CPU limit per request. Sanitize plus fact building measured about 2-7 ms locally for a parsed match.
+
+## Testing & CI
+
+```bash
+npm ci && npx playwright install chromium
+npm test
+```
+
+`npm test` builds the Worker and runs the quota, fact-sheet, validation and API tests plus a headless Chromium walkthrough. All match data is synthetic and OpenDota and Workers AI are mocked.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs these checks on every push to `main` and every pull request. No secrets are needed. Dependabot (`.github/dependabot.yml`) checks for updates monthly, groups minor and patch updates into one PR and keeps major updates separate.

@@ -1,1 +1,17 @@
-{"name":"dota-coach","private":true,"type":"module","scripts":{"build":"node scripts/build.mjs"},"devDependencies":{"better-sqlite3":"^12.11.1","esbuild":"^0.25.0"}}
+{
+  "name": "dota-coach",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "for f in src/*.js scripts/*.mjs; do node --check $f || exit 1; done",
+    "test:unit": "node scripts/limits-test.mjs && node --test test/*.test.mjs",
+    "test:e2e": "node test/e2e.mjs",
+    "test": "npm run check && npm run build && npm run test:unit && npm run test:e2e"
+  },
+  "devDependencies": {
+    "better-sqlite3": "^12.11.1",
+    "esbuild": "^0.25.0",
+    "playwright": "^1.66.1"
+  }
+}
