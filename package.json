@@ -10,8 +10,8 @@
     "test": "npm run check && npm run build && npm run test:unit && npm run test:e2e"
   },
   "devDependencies": {
-    "better-sqlite3": "^12.11.1",
-    "esbuild": "^0.25.0",
+    "better-sqlite3": "^13.2.0",
+    "esbuild": "^0.28.2",
     "playwright": "^1.66.1"
   }
 }
